@@ -101,7 +101,8 @@ tools/settings_test_page.js   (node) build/settings_<platform>.html: the page fi
 tools/emu_shots.sh       (WSL) build, install on an emulator, 3 screenshots into build/shots
 tools/emu_settings.sh    (WSL) send settings to the emulator and screenshot, e.g. ANIM_PIN=11 PAPER=219
 tools/store_shots.sh     (WSL) candidate store screenshots into build/store_raw
-tools/store_art.py       store/icon_large.png, icon_small.png, banner.png
+tools/store_art.py       store/icon_large.png, icon_small.png
+tools/banners.py         banner options in store/banners (store/banner.png is banner_3)
 tools/match_shot.py      which Flipper frame a screenshot shows (decoder check)
 tools/sheet.py           grid of screenshots, for picking
 store/                   app store listing text, icons, banner and screenshots

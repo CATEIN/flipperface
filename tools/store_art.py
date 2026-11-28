@@ -1,5 +1,5 @@
 """App store artwork from Flipper's own pixels: store/icon_large.png (144x144), store/icon_small.png
-(48x48) and store/banner.png (720x320), all in the face's look (black pixels on orange).
+(48x48) and an early banner (store/banners/banner_0_original.png), all in the face's look (black pixels on orange).
 Usage: python -I tools/store_art.py <fw dir>"""
 import os
 import sys
@@ -76,5 +76,5 @@ banner = pixel_art(waves, (0, 0, 128, 50), 3, (720, 320), (720 - 128 * 3 - 8, 32
 text(banner, primary, 'Flipper Face', 36, 110, 5, BLACK)
 text(banner, secondary, 'The Flipper Zero desktop', 40, 170, 3, BLACK)
 text(banner, secondary, 'for your Pebble', 40, 205, 3, BLACK)
-banner.save(os.path.join('store', 'banner.png'))
+banner.save(os.path.join('store', 'banners', 'banner_0_original.png'))  # the store banner is tools/banners.py's banner_3
 print('store art written')
