@@ -11,7 +11,7 @@ white).
 | --- | --- | --- |
 | ![](store/screenshots/emery_2_hacking.png) | ![](store/screenshots/gabbro_3_mad_fist.png) | ![](store/screenshots/flint_4_cry.png) |
 
-**Get it:** [Flipper Face on the Pebble app store](https://apps.rePebble.com/2747c2b5137e49fa9452fe99)
+**Get it:** [Flipper Face on the Pebble app store](https://apps.rePebble.com/5cab6917b6084121befaf5a6)
 
 Unofficial fan project, not affiliated with Flipper Devices Inc.
 
