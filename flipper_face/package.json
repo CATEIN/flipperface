@@ -1,0 +1,149 @@
+{
+  "name": "flipper_face",
+  "author": "CATEIN",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Flipper Face",
+    "uuid": "9ca42eeb-3106-49f8-ac7a-bf53e87a60f1",
+    "sdkVersion": "3",
+    "targetPlatforms": [
+      "flint",
+      "emery",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "capabilities": [
+      "health",
+      "configurable"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "raw",
+          "name": "ANIM_00",
+          "file": "data/anim_00.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_01",
+          "file": "data/anim_01.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_02",
+          "file": "data/anim_02.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_03",
+          "file": "data/anim_03.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_04",
+          "file": "data/anim_04.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_05",
+          "file": "data/anim_05.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_06",
+          "file": "data/anim_06.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_07",
+          "file": "data/anim_07.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_08",
+          "file": "data/anim_08.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_09",
+          "file": "data/anim_09.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_10",
+          "file": "data/anim_10.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_11",
+          "file": "data/anim_11.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_12",
+          "file": "data/anim_12.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_13",
+          "file": "data/anim_13.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_14",
+          "file": "data/anim_14.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_15",
+          "file": "data/anim_15.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_16",
+          "file": "data/anim_16.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_17",
+          "file": "data/anim_17.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_18",
+          "file": "data/anim_18.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_19",
+          "file": "data/anim_19.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_20",
+          "file": "data/anim_20.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ANIM_21",
+          "file": "data/anim_21.bin"
+        }
+      ]
+    },
+    "messageKeys": [
+      "ANIM_MASK",
+      "ANIM_PIN",
+      "PAPER",
+      "AWAKE",
+      "BUBBLES"
+    ],
+    "enableMultiJS": true
+  }
+}

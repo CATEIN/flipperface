@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flipper Face</title>
+<!--
+  Settings page for Flipper Face. tools/build_settings_page.py packs this file into
+  src/pkjs/settings_page.js; index.js fills in the four placeholders at the top of the script
+  (saved settings, defaults, the watch's animations/fonts/icons from flipper_data.js, platform) and
+  opens it as a data: URL. Choices go back through "pebblejs://close#".
+
+  The preview draws the face exactly as the watch does (src/c/main.c, ported line for line): the
+  same packed animations, fonts, status bar and Flipper's animation/bubble logic, at the watch's own
+  resolution. Keep the two in step.
+-->
+<style>
+  * { box-sizing: border-box; }
+  html, body { overflow-x: hidden; }
+  body { margin: 0; padding: 16px 16px 40px; font: 16px -apple-system, Roboto, sans-serif; background: #111; color: #eee; }
+  h1 { font-size: 22px; margin: 0 0 10px; color: #ff8200; }
+  h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #888; margin: 26px 0 6px; }
+  .preview { position: sticky; top: 0; z-index: 2; background: #111; padding: 4px 0 10px; text-align: center; border-bottom: 1px solid #2a2a2a; }
+  .tabs { display: inline-flex; gap: 4px; margin-bottom: 8px; }
+  .tabs button { padding: 5px 10px; font-size: 13px; border-radius: 6px; border: 1px solid #333; background: #1b1b1b; color: #aaa; margin: 0; width: auto; }
+  .tabs button.on { background: #ff8200; border-color: #ff8200; color: #000; }
+  .screen { display: inline-block; padding: 8px; background: #2a2a2a; border-radius: 12px; }
+  .screen.round { border-radius: 50%; padding: 12px; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  .controls { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; }
+  .controls button { width: 44px; height: 38px; margin: 0; padding: 0; font-size: 18px; border-radius: 8px; border: 0; background: #262626; color: #eee; }
+  .controls button.wide { width: auto; padding: 0 14px; font-size: 15px; }
+  #name { min-width: 140px; font-weight: 600; }
+  .sub { color: #888; font-size: 13px; margin-top: 4px; min-height: 1.2em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+  .card { background: #1b1b1b; border: 2px solid #1b1b1b; border-radius: 10px; padding: 6px; }
+  .card.sel { border-color: #ff8200; }
+  .card canvas { width: 100%; height: auto; border-radius: 4px; cursor: pointer; }
+  .card label { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+  .card small { display: block; color: #888; font-size: 12px; margin-top: 2px; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #2a2a2a; gap: 12px; }
+  .row small { display: block; color: #999; font-size: 13px; margin-top: 3px; }
+  input[type=checkbox], input[type=radio] { width: 20px; height: 20px; flex: none; accent-color: #ff8200; }
+  select { font-size: 16px; padding: 6px 10px; border-radius: 6px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 0; }
+  .swatch { width: 40px; height: 40px; border-radius: 8px; border: 3px solid transparent; cursor: pointer; }
+  .swatch.on { border-color: #fff; }
+  .links { display: flex; gap: 16px; font-size: 14px; margin: 4px 0 10px; }
+  .links a { color: #ff8200; }
+  button.big { margin-top: 26px; width: 100%; padding: 14px; font-size: 17px; border: 0; border-radius: 8px; }
+  #save { background: #ff8200; color: #000; font-weight: 600; }
+  #reset { background: #222; color: #ccc; margin-top: 12px; }
+  .foot { color: #666; font-size: 12px; margin-top: 24px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>Flipper Face</h1>
+
+<div class="preview">
+  <div class="tabs" id="tabs"></div><br>
+  <div class="screen" id="screen"><canvas id="watch"></canvas></div>
+  <div class="controls">
+    <button id="prev" aria-label="Previous animation">&#9664;</button>
+    <div id="name"></div>
+    <button id="next" aria-label="Next animation">&#9654;</button>
+    <button id="flick" class="wide">Flick</button>
+  </div>
+  <div class="sub" id="sub"></div>
+</div>
+
+<h2>Animations</h2>
+<div class="row">
+  <label for="mode-rotate"><div>Rotate<small>A new one every hour, picked by Flipper's weights from the ticked ones</small></div></label>
+  <input type="radio" name="mode" id="mode-rotate">
+</div>
+<div class="row">
+  <label for="mode-pin"><div>Always show <span id="pin-name"></span><small>The one in the preview</small></div></label>
+  <input type="radio" name="mode" id="mode-pin">
+</div>
+<div class="links"><a href="#" id="all">Tick all</a><a href="#" id="none">Untick all</a></div>
+<div class="grid" id="grid"></div>
+
+<h2 id="color-title">Screen colour</h2>
+<div class="swatches" id="swatches"></div>
+
+<h2>Movement</h2>
+<div class="row">
+  <div>Animate<small>After the face opens or you flick your wrist. A flick always plays the dolphin's action.</small></div>
+  <select id="awake">
+    <option value="0">Only on a flick</option>
+    <option value="10">10 seconds</option>
+    <option value="30">30 seconds</option>
+    <option value="60">1 minute</option>
+    <option value="255">Always (uses more battery)</option>
+  </select>
+</div>
+
+<h2>Dolphin</h2>
+<div class="row">
+  <label for="bubbles"><div>Speech bubbles<small>What the dolphin says during its animations</small></div></label>
+  <input type="checkbox" id="bubbles">
+</div>
+
+<button class="big" id="save">Save</button>
+<button class="big" id="reset">Reset to defaults</button>
+<div class="foot">Dolphin animations, fonts and status bar from Flipper Zero's firmware
+(github.com/flipperdevices/flipperzero-firmware, GPL-3.0). Unofficial fan project.</div>
+
+<script>
+var SETTINGS = __SETTINGS__;
+var DEFAULTS = __DEFAULTS__;
+var DATA = __DATA__;
+var PLATFORM = __PLATFORM__;
+
+// ------------------------------------------------------------------ data
+function unb64(s) {
+  var bin = atob(s), out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+var FONTS = {}, ICONS = {};
+Object.keys(DATA.fonts).forEach(function(k) {
+  var f = DATA.fonts[k];
+  FONTS[k] = {height: f.height, ascent: f.ascent, glyphs: f.glyphs, bits: unb64(f.bits), name: k};
+});
+Object.keys(DATA.icons).forEach(function(k) {
+  var ic = DATA.icons[k];
+  ICONS[k] = {w: ic.w, h: ic.h, bits: unb64(ic.bits)};
+});
+var COUNT = DATA.anims.length, BAD_BATTERY = COUNT - 1;
+var PAPERS = [
+  [248, '#ffaa00', 'Chrome yellow'], [249, '#ffaa55', 'Rajah'], [244, '#ff5500', 'Orange'],
+  [252, '#ffff00', 'Yellow'], [254, '#ffffaa', 'Pastel yellow'], [255, '#ffffff', 'White'],
+  [237, '#aaff55', 'Inchworm'], [219, '#55aaff', 'Picton blue']
+];
+function paperHex(argb) {
+  for (var i = 0; i < PAPERS.length; i++) if (PAPERS[i][0] === argb) return PAPERS[i][1];
+  return '#ff5500';
+}
+
+// Parse an anim_NN.bin (format in tools/build_assets.py).
+function parseAnim(bytes) {
+  var a = {w: bytes[0], h: bytes[1], n: bytes[2], passive: bytes[3], active: bytes[4],
+           cycles: bytes[5], rate: bytes[6], cooldown: bytes[7], duration: bytes[8] | bytes[9] << 8,
+           cx: bytes[13], bytes: bytes, frames: []};
+  var orderLen = bytes[10], nb = bytes[14], pos = 16;
+  a.order = Array.prototype.slice.call(bytes, pos, pos + orderLen);
+  pos += orderLen;
+  a.offsets = [];
+  for (var i = 0; i <= a.n; i++, pos += 4) {
+    a.offsets.push(bytes[pos] | bytes[pos + 1] << 8 | bytes[pos + 2] << 16 | bytes[pos + 3] << 24);
+  }
+  a.bubbles = [];
+  for (i = 0; i < nb; i++) {
+    var len = bytes[pos + 7], text = '';
+    for (var j = 0; j < len; j++) text += String.fromCharCode(bytes[pos + 8 + j]);
+    var b = {slot: bytes[pos], x: bytes[pos + 1] << 24 >> 24, y: bytes[pos + 2] << 24 >> 24,
+             ah: bytes[pos + 3], av: bytes[pos + 4], start: bytes[pos + 5], end: bytes[pos + 6],
+             text: text, next: -1};
+    for (j = i - 1; j >= 0; j--) {
+      if (a.bubbles[j].slot === b.slot) {
+        if (a.bubbles[j].next < 0) a.bubbles[j].next = i;
+        break;
+      }
+    }
+    b.head = j < 0;
+    a.bubbles.push(b);
+    pos += 8 + len;
+  }
+  a.dataStart = pos;
+  a.activeBubbles = a.bubbles.filter(function(b) { return b.head && b.start >= a.passive; }).length;
+  a.passiveBubbles = a.bubbles.filter(function(b) { return b.head && b.start < a.passive; }).length;
+  return a;
+}
+
+function unlzss(inp, start, end, size) {
+  var out = new Uint8Array(size), i = start, o = 0;
+  while (o < size && i < end) {
+    var flags = inp[i++];
+    for (var bit = 0; bit < 8 && o < size && i < end; bit++) {
+      if (flags >> bit & 1) {
+        out[o++] = inp[i++];
+      } else {
+        var off = (inp[i] | (inp[i + 1] & 7) << 8) + 1, len = (inp[i + 1] >> 3) + 3;
+        i += 2;
+        while (len-- && o < size) { out[o] = o >= off ? out[o - off] : 0; o++; }
+      }
+    }
+  }
+  return out;
+}
+
+function frame(a, idx) {
+  if (!a.frames[idx]) {
+    var size = (a.w + 7 >> 3) * a.h;
+    var f = unlzss(a.bytes, a.dataStart + a.offsets[idx], a.dataStart + a.offsets[idx + 1], size);
+    if (idx) {
+      var f0 = frame(a, 0);
+      for (var i = 0; i < size; i++) f[i] ^= f0[i];
+    }
+    a.frames[idx] = f;
+  }
+  return a.frames[idx];
+}
+
+var ANIMS = DATA.anims.map(function(d) {
+  var a = parseAnim(unb64(d.data));
+  a.name = d.name;
+  a.weight = d.weight;
+  return a;
+});
+
+// ------------------------------------------------------------------ platforms (main.c's layout)
+var PLATFORMS = {
+  emery: {label: 'Time 2', w: 200, h: 228, deskW: 100, s: 2, timeS: 3, dateS: 2, round: false, color: true},
+  gabbro: {label: 'Round 2', w: 260, h: 260, deskW: 112, s: 2, timeS: 2, dateS: 2, round: true, color: true},
+  flint: {label: '2 Duo', w: 144, h: 168, deskW: 128, s: 1, timeS: 2, dateS: 2, round: false, color: false}
+};
+var plat = PLATFORMS[PLATFORM] ? PLATFORM : 'emery';
+var P = PLATFORMS[plat];
+var DESK_H = 64;
+
+// ------------------------------------------------------------------ framebuffer canvas
+var INK = 1, PAPER = 0, MODE_SOLID = 0, MODE_INK = 1, MODE_PAPER = 2;
+var fb, rowMin, rowMax;
+var S = 1, OX = 0, OY = 0, CX0 = 0, CY0 = 0, CX1 = 0, CY1 = 0;
+
+function setupFb() {
+  fb = new Uint8Array(P.w * P.h);
+  rowMin = [];
+  rowMax = [];
+  for (var y = 0; y < P.h; y++) {
+    if (P.round) {
+      var r = P.w / 2, dy = y + 0.5 - r, half = Math.sqrt(Math.max(0, r * r - dy * dy));
+      rowMin.push(Math.ceil(r - half - 0.5));
+      rowMax.push(Math.floor(r + half - 0.5));
+    } else {
+      rowMin.push(0);
+      rowMax.push(P.w - 1);
+    }
+  }
+}
+
+function canvasSet(ox, oy, scale, w, h) {
+  OX = ox; OY = oy; S = scale; CX0 = 0; CY0 = 0; CX1 = w; CY1 = h;
+}
+
+function fillScreenRect(x0, y0, w, h, color) {
+  var y1 = y0 + h, x1 = x0 + w;
+  if (y0 < 0) y0 = 0;
+  if (y1 > P.h) y1 = P.h;
+  for (var y = y0; y < y1; y++) {
+    var a = Math.max(x0, rowMin[y]), b = Math.min(x1 - 1, rowMax[y]);
+    for (var x = a; x <= b; x++) fb[y * P.w + x] = color;
+  }
+}
+
+function dot(x, y, color) {
+  if (x < CX0 || y < CY0 || x >= CX1 || y >= CY1) return;
+  fillScreenRect(OX + x * S, OY + y * S, S, S, color);
+}
+
+function box(x, y, w, h, color) {
+  if (x < CX0) { w -= CX0 - x; x = CX0; }
+  if (y < CY0) { h -= CY0 - y; y = CY0; }
+  if (x + w > CX1) w = CX1 - x;
+  if (y + h > CY1) h = CY1 - y;
+  if (w <= 0 || h <= 0) return;
+  fillScreenRect(OX + x * S, OY + y * S, w * S, h * S, color);
+}
+
+function line(x0, y0, x1, y1, color) {
+  var dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  var dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  var err = dx + dy;
+  for (;;) {
+    dot(x0, y0, color);
+    if (x0 === x1 && y0 === y1) break;
+    var e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
+function rframe(x, y, w, h) {
+  box(x + 1, y, w - 2, 1, INK);
+  box(x + 1, y + h - 1, w - 2, 1, INK);
+  box(x, y + 1, 1, h - 2, INK);
+  box(x + w - 1, y + 1, 1, h - 2, INK);
+}
+
+function bits(x, y, w, h, stride, sx, data, off, mode) {
+  for (var row = 0; row < h; row++) {
+    var p = off + row * stride;
+    for (var col = 0; col < w; col++) {
+      var bx = sx + col, set = data[p + (bx >> 3)] >> (bx & 7) & 1;
+      if (mode === MODE_SOLID) dot(x + col, y + row, set ? INK : PAPER);
+      else if (set) dot(x + col, y + row, mode === MODE_INK ? INK : PAPER);
+    }
+  }
+}
+
+function icon(x, y, ic, mode) {
+  bits(x, y, ic.w, ic.h, (ic.w + 7) >> 3, 0, ic.bits, 0, mode);
+}
+
+// ------------------------------------------------------------------ text
+function glyph(f, ch) {
+  var c = ch.charCodeAt(0);
+  if (c < 32 || c > 126) return null;
+  var g = f.glyphs[c - 32];
+  return g[4] || g[0] ? g : null;
+}
+
+function strWidth(f, s) {
+  var w = 0, last = null;
+  for (var i = 0; i < s.length && s[i] !== '\n'; i++) {
+    var g = glyph(f, s[i]);
+    if (!g) continue;
+    w += g[4];
+    last = g;
+  }
+  if (last && last[0]) w += last[0] + last[2] - last[4];
+  return w;
+}
+
+function drawStr(f, x, y, s, color) {
+  for (var i = 0; i < s.length && s[i] !== '\n'; i++) {
+    var g = glyph(f, s[i]);
+    if (!g) continue;
+    if (g[0]) bits(x + g[2], y - (g[1] + g[3]), g[0], g[1], (g[0] + 7) >> 3, 0, f.bits, g[5],
+                   color === INK ? MODE_INK : MODE_PAPER);
+    x += g[4];
+  }
+}
+
+function fontHeight(f) { return f.height + (f.name === 'FONT_SECONDARY' ? 1 : 0); }
+
+// ------------------------------------------------------------------ animation state (as main.c)
+var anim, animIndex = -1, crop = 0;
+var currentFrame = 0, activeCycle = 0, activeShift = 0, bubble = -1;
+
+function pickBubble(active) {
+  var count = active ? anim.activeBubbles : anim.passiveBubbles;
+  if (!count) return -1;
+  var index = Math.floor(Math.random() * 256);
+  if (!index) index = 3;
+  index %= count;
+  var found = -1;
+  for (var i = 0; i < anim.bubbles.length; i++) {
+    if (!anim.bubbles[i].head) continue;
+    if ((anim.bubbles[i].start < anim.passive) !== active) {
+      if (!index) found = i;
+      --index;
+    }
+  }
+  return found;
+}
+
+function loadAnim(i) {
+  animIndex = i;
+  anim = ANIMS[i];
+  var c = anim.cx - (P.deskW >> 1);
+  if (c > anim.w - P.deskW) c = anim.w - P.deskW;
+  if (c < 0) c = 0;
+  crop = c;
+  currentFrame = 0;
+  activeCycle = 0;
+  activeShift = 0;
+  bubble = pickBubble(false);
+}
+
+function frameIndex() {
+  var i = currentFrame < anim.passive ? currentFrame
+        : (currentFrame - anim.passive) % anim.active + anim.passive;
+  return anim.order[i];
+}
+
+function nextFrame() {
+  if (currentFrame < anim.passive) {
+    currentFrame = (currentFrame + 1) % anim.passive;
+  } else {
+    ++currentFrame;
+    activeCycle += (currentFrame - anim.passive) % anim.active ? 0 : 1;
+    if (activeCycle >= anim.cycles) {
+      activeCycle = 0;
+      currentFrame = 0;
+      bubble = pickBubble(false);
+    }
+    if (bubble >= 0 && currentFrame > anim.bubbles[bubble].end) bubble = anim.bubbles[bubble].next;
+  }
+}
+
+function activateRightNow() {
+  if (anim.active > 0) {
+    currentFrame = anim.passive;
+    bubble = pickBubble(true);
+  }
+}
+
+// The preview skips Flipper's cooldown so every flick shows the action.
+function activate() {
+  if (anim.active === 0 || activeShift || currentFrame >= anim.passive) return;
+  activeShift = 2;
+}
+
+function tick() {
+  var now = false;
+  if (activeShift > 0) now = (--activeShift === 0);
+  if (now) activateRightNow(); else nextFrame();
+  render();
+}
+
+// ------------------------------------------------------------------ drawing (as main.c)
+function bubbleStr(x, y, text, ah, av) {
+  var f = FONTS.FONT_SECONDARY, fh = fontHeight(f);
+  var lines = text.split('\n'), sw = 0;
+  lines.forEach(function(l) { sw = Math.max(sw, strWidth(f, l)); });
+  var fw = sw + 8, fhh = fh * lines.length + 4;
+  var lo = ah === 0 ? 4 : 0, hi = P.deskW - fw - (ah === 1 ? 4 : 0);
+  if (x > hi) x = hi;
+  if (x < lo) x = lo;
+  var fx = x, fy = y;
+  box(fx + 1, fy + 1, fw - 2, fhh - 2, PAPER);
+  rframe(fx, fy, fw, fhh);
+  var ty = y - 1 + fh;
+  lines.forEach(function(l) { drawStr(f, x + 4, ty, l, INK); ty += fh; });
+
+  var x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0;
+  var midY = fy + ((fhh - 1) >> 1), midX = fx + ((fw - 1) >> 1);
+  if (ah === 0 && av === 0) {
+    x1 = fx; y1 = fy; x2 = fx - 4; y2 = fy; x3 = fx; y3 = fy + 4;
+    box(x2 + 2, y2 + 1, 2, 2, PAPER);
+  } else if (ah === 0 && av === 2) {
+    x1 = fx; y1 = midY - 4; x2 = fx - 4; y2 = midY; x3 = fx; y3 = midY + 4;
+    box(x2 + 2, y2 - 2, 2, 5, PAPER);
+    dot(x2 + 1, y2, PAPER);
+  } else if (ah === 0 && av === 1) {
+    x1 = fx; y1 = fy + fhh - 1 - 4; x2 = fx - 4; y2 = fy + fhh - 1; x3 = fx; y3 = fy + fhh - 1;
+    box(x2 + 2, y2 - 2, 2, 2, PAPER);
+  } else if (ah === 1 && av === 0) {
+    x1 = fx + fw - 1; y1 = fy; x2 = fx + fw - 1 + 4; y2 = fy; x3 = fx + fw - 1; y3 = fy + 4;
+    box(x2 - 3, y2 + 1, 2, 2, PAPER);
+  } else if (ah === 1 && av === 2) {
+    x1 = fx + fw - 1; y1 = midY - 4; x2 = fx + fw - 1 + 4; y2 = midY; x3 = fx + fw - 1; y3 = midY + 4;
+    box(x2 - 3, y2 - 2, 2, 5, PAPER);
+    dot(x2 - 1, y2, PAPER);
+  } else if (ah === 1 && av === 1) {
+    x1 = fx + fw - 1; y1 = fy + fhh - 1 - 4; x2 = fx + fw - 1 + 4; y2 = fy + fhh - 1;
+    x3 = fx + fw - 1; y3 = fy + fhh - 1;
+    box(x2 - 3, y2 - 2, 2, 2, PAPER);
+  } else if (ah === 2 && av === 0) {
+    x1 = midX - 4; y1 = fy; x2 = midX; y2 = fy - 4; x3 = midX + 4; y3 = fy;
+    box(x2 - 2, y2 + 2, 5, 2, PAPER);
+    dot(x2, y2 + 1, PAPER);
+  } else if (ah === 2 && av === 1) {
+    x1 = midX - 4; y1 = fy + fhh - 1; x2 = midX; y2 = fy + fhh - 1 + 4; x3 = midX + 4; y3 = fy + fhh - 1;
+    box(x2 - 2, y2 - 3, 5, 2, PAPER);
+    dot(x2, y2 - 1, PAPER);
+  }
+  line(x3, y3, x1, y1, PAPER);
+  line(x1, y1, x2, y2, INK);
+  line(x2, y2, x3, y3, INK);
+}
+
+var USE_24H = (function() {
+  try { return !new Intl.DateTimeFormat([], {hour: 'numeric'}).resolvedOptions().hour12; }
+  catch (e) { return true; }
+})();
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+function clockStr(d) {
+  var h = d.getHours();
+  if (!USE_24H) { if (h > 12) h -= 12; if (h === 0) h = 12; }
+  return pad2(h) + ':' + pad2(d.getMinutes());
+}
+
+function statusFrame(x, w) {
+  rframe(x, 0, w, 13);
+  line(x + w - 2, 1, x + w - 2, 11, INK);
+  line(x + 1, 11, x + w - 2, 11, INK);
+}
+
+function drawStatusBar(d) {
+  icon(0, 0, ICONS['I_SB_FILL_' + P.deskW], MODE_PAPER);
+  icon(0, 0, ICONS['I_SB_INK_' + P.deskW], MODE_INK);
+  var batt = animIndex === BAD_BATTERY ? 10 : 80;
+  var x = P.deskW - 1, rightUsed = 0, bi = ICONS.I_Battery_26x8, w = bi.w;
+  rightUsed += w + 2;
+  x -= w + 2;
+  box(x - 1, 1, w + 2, 10, PAPER);
+  icon(x, 2, bi, MODE_SOLID);
+  box(x + 2, 4, (batt + 4) / 5 | 0, 4, INK);
+
+  var clock = clockStr(d);
+  w = strWidth(FONTS.FONT_PRIMARY, clock) - 1 + (d.getMinutes() % 10 === 1 ? 1 : 0);
+  rightUsed += w + 2;
+  x -= w + 2;
+  box(x - 1, 1, w + 2, 10, PAPER);
+  drawStr(FONTS.FONT_PRIMARY, x, 10, clock, INK);
+  statusFrame(P.deskW - 3 - rightUsed, rightUsed + 3);
+
+  x = 2;
+  var leftUsed = 0;
+  [ICONS.I_SDcardMounted_11x8, ICONS.I_Bluetooth_Connected_16x8].forEach(function(ic) {
+    box(x - 1, 1, ic.w + 2, 10, PAPER);
+    icon(x, 2, ic, MODE_SOLID);
+    leftUsed += ic.w + 2;
+    x += ic.w + 2;
+  });
+  statusFrame(0, leftUsed + 3);
+}
+
+function drawDesktop(d) {
+  box(0, 0, P.deskW, DESK_H, PAPER);
+  bits(0, DESK_H - anim.h, P.deskW, anim.h, 16, crop, frame(anim, frameIndex()), 0, MODE_SOLID);
+  if (bubble >= 0) {
+    var b = anim.bubbles[bubble];
+    if (state.bubbles && currentFrame >= b.start && currentFrame <= b.end) bubbleStr(b.x - crop, b.y, b.text, b.ah, b.av);
+  }
+  drawStatusBar(d);
+}
+
+function drawCentered(f, cx, y, scale, s) {
+  var w = strWidth(f, s);
+  canvasSet(cx - (w * scale >> 1), y, scale, w + 2, f.height + 4);
+  CX0 = -2;
+  CY0 = -4;
+  drawStr(f, 0, f.ascent, s, INK);
+}
+
+var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var canvas = document.getElementById('watch'), ctx = canvas.getContext('2d'), img;
+
+function render() {
+  var d = new Date();
+  fillScreenRect(0, 0, P.w, P.h, PAPER);
+  var deskPxW = P.deskW * P.s, deskPxH = DESK_H * P.s;
+  var timeStr = clockStr(d), dateStr = DAYS[d.getDay()] + ' ' + pad2(d.getDate()) + ' ' + MONTHS[d.getMonth()];
+  var deskY;
+  if (P.round) {
+    deskY = (P.h - deskPxH) >> 1;
+    var timeH = FONTS.FONT_BIG_NUMBERS.ascent * P.timeS;
+    drawCentered(FONTS.FONT_BIG_NUMBERS, P.w >> 1, deskY - timeH - 10, P.timeS, timeStr);
+    drawCentered(FONTS.FONT_PRIMARY, P.w >> 1, deskY + deskPxH + 10, P.dateS, dateStr);
+  } else {
+    deskY = P.color ? 4 : 2;
+    var below = deskY + deskPxH, th = FONTS.FONT_BIG_NUMBERS.ascent * P.timeS;
+    var dh = FONTS.FONT_PRIMARY.ascent * P.dateS, gap = ((P.h - below - th - dh) / 3) | 0;
+    drawCentered(FONTS.FONT_BIG_NUMBERS, P.w >> 1, below + gap, P.timeS, timeStr);
+    drawCentered(FONTS.FONT_PRIMARY, P.w >> 1, below + gap * 2 + th, P.dateS, dateStr);
+  }
+  canvasSet((P.w - deskPxW) >> 1, deskY, P.s, P.deskW, DESK_H);
+  drawDesktop(d);
+  blit();
+}
+
+function hexRgb(h) { return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)]; }
+
+function blit() {
+  var paper = P.color ? hexRgb(paperHex(state.paper)) : [255, 255, 255];
+  var px = img.data;
+  for (var y = 0; y < P.h; y++) {
+    for (var x = 0; x < P.w; x++) {
+      var i = (y * P.w + x) * 4, inside = x >= rowMin[y] && x <= rowMax[y];
+      var c = !inside ? [42, 42, 42] : fb[y * P.w + x] ? [0, 0, 0] : paper;
+      px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ------------------------------------------------------------------ page
+var state = {mask: SETTINGS.mask, pin: SETTINGS.pin, paper: SETTINGS.paper, awake: SETTINGS.awake,
+             bubbles: SETTINGS.bubbles};
+var timer = null;
+
+function setPlatform(name) {
+  plat = name;
+  P = PLATFORMS[name];
+  canvas.width = P.w;
+  canvas.height = P.h;
+  var room = Math.min(document.documentElement.clientWidth, 560) - 32 - (P.round ? 24 : 16);
+  var zoom = Math.max(1, Math.min(2, room / P.w));
+  canvas.style.width = Math.floor(P.w * zoom) + 'px';
+  canvas.style.height = Math.floor(P.h * zoom) + 'px';
+  if (P.round) canvas.style.borderRadius = '50%'; else canvas.style.borderRadius = '0';
+  document.getElementById('screen').className = 'screen' + (P.round ? ' round' : '');
+  img = ctx.createImageData(P.w, P.h);
+  setupFb();
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function(b) {
+    b.className = b.getAttribute('data-p') === name ? 'on' : '';
+  });
+  show(animIndex < 0 ? 0 : animIndex, false);
+}
+
+function show(i, flick) {
+  loadAnim((i + COUNT) % COUNT);
+  if (flick) activate();
+  if (timer) clearInterval(timer);
+  timer = setInterval(tick, 1000 / (anim.rate || 2));
+  var name = document.getElementById('name');
+  name.textContent = anim.name;
+  document.getElementById('pin-name').textContent = '"' + anim.name + '"';
+  var sub = animIndex === BAD_BATTERY ? 'Shown when the watch is at 10% or less'
+          : anim.n + ' frames' + (anim.active ? ', flick for its action' : '');
+  document.getElementById('sub').textContent = sub;
+  Array.prototype.forEach.call(document.querySelectorAll('.card'), function(c, j) {
+    c.className = 'card' + (j === animIndex ? ' sel' : '');
+  });
+  render();
+}
+
+function buildGrid() {
+  var grid = document.getElementById('grid');
+  ANIMS.forEach(function(a, i) {
+    var card = document.createElement('div');
+    card.className = 'card';
+    var c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 64;
+    var cx = c.getContext('2d'), im = cx.createImageData(128, 64), f = frame(a, a.order[0]);
+    for (var y = 0; y < 64; y++) {
+      for (var x = 0; x < 128; x++) {
+        var fy = y - (64 - a.h), ink = fy >= 0 && (f[fy * 16 + (x >> 3)] >> (x & 7) & 1);
+        var k = (y * 128 + x) * 4, v = ink ? 0 : 255;
+        im.data[k] = v; im.data[k + 1] = ink ? 0 : 170; im.data[k + 2] = ink ? 0 : 0; im.data[k + 3] = 255;
+      }
+    }
+    cx.putImageData(im, 0, 0);
+    c.onclick = function() { show(i, false); window.scrollTo(0, 0); };
+    card.appendChild(c);
+    var label = document.createElement('label');
+    if (i === BAD_BATTERY) {
+      label.innerHTML = '<div>' + a.name + '<small>Low battery only</small></div>';
+    } else {
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!(state.mask >> i & 1);
+      cb.onchange = function() {
+        state.mask = cb.checked ? state.mask | 1 << i : state.mask & ~(1 << i);
+      };
+      label.appendChild(cb);
+      var t = document.createElement('div');
+      t.innerHTML = a.name + '<small>weight ' + a.weight + '</small>';
+      label.appendChild(t);
+    }
+    card.appendChild(label);
+    grid.appendChild(card);
+  });
+}
+
+function syncChecks() {
+  Array.prototype.forEach.call(document.querySelectorAll('.card input'), function(cb, i) {
+    cb.checked = !!(state.mask >> i & 1);
+  });
+}
+
+function buildSwatches() {
+  var box = document.getElementById('swatches');
+  PAPERS.forEach(function(p) {
+    var s = document.createElement('div');
+    s.className = 'swatch' + (p[0] === state.paper ? ' on' : '');
+    s.style.background = p[1];
+    s.title = p[2];
+    s.onclick = function() {
+      state.paper = p[0];
+      Array.prototype.forEach.call(box.children, function(c) { c.className = 'swatch'; });
+      s.className = 'swatch on';
+      render();
+    };
+    box.appendChild(s);
+  });
+}
+
+function syncForm() {
+  document.getElementById('mode-rotate').checked = state.pin < 0;
+  document.getElementById('mode-pin').checked = state.pin >= 0;
+  document.getElementById('awake').value = String(state.awake);
+  document.getElementById('bubbles').checked = state.bubbles;
+  syncChecks();
+}
+
+Object.keys(PLATFORMS).forEach(function(k) {
+  var b = document.createElement('button');
+  b.textContent = PLATFORMS[k].label;
+  b.setAttribute('data-p', k);
+  b.onclick = function() { setPlatform(k); };
+  document.getElementById('tabs').appendChild(b);
+});
+if (!PLATFORMS[PLATFORM].color) {
+  document.getElementById('color-title').style.display = 'none';
+  document.getElementById('swatches').style.display = 'none';
+}
+
+document.getElementById('prev').onclick = function() { show(animIndex - 1, false); };
+document.getElementById('next').onclick = function() { show(animIndex + 1, false); };
+document.getElementById('flick').onclick = function() { activate(); };
+document.getElementById('mode-rotate').onchange = function() { state.pin = -1; };
+document.getElementById('mode-pin').onchange = function() { state.pin = animIndex; };
+document.getElementById('awake').onchange = function(e) { state.awake = Number(e.target.value); };
+document.getElementById('bubbles').onchange = function(e) { state.bubbles = e.target.checked; render(); };
+document.getElementById('all').onclick = function(e) { e.preventDefault(); state.mask = Math.pow(2, BAD_BATTERY) - 1; syncChecks(); };
+document.getElementById('none').onclick = function(e) { e.preventDefault(); state.mask = 0; syncChecks(); };
+
+function current() {
+  var pin = document.getElementById('mode-pin').checked ? animIndex : -1;
+  return {mask: state.mask, pin: pin, paper: state.paper, awake: state.awake, bubbles: state.bubbles};
+}
+
+document.getElementById('save').onclick = function() {
+  location.href = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(current()));
+};
+document.getElementById('reset').onclick = function() {
+  state = {mask: DEFAULTS.mask, pin: DEFAULTS.pin, paper: DEFAULTS.paper, awake: DEFAULTS.awake,
+           bubbles: DEFAULTS.bubbles};
+  syncForm();
+  Array.prototype.forEach.call(document.querySelectorAll('.swatch'), function(s, i) {
+    s.className = 'swatch' + (PAPERS[i][0] === state.paper ? ' on' : '');
+  });
+  render();
+};
+
+buildGrid();
+buildSwatches();
+syncForm();
+animIndex = state.pin >= 0 ? state.pin : 0;
+setPlatform(plat);
+</script>
+</body>
+</html>

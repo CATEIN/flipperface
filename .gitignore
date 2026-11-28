@@ -1,0 +1,14 @@
+# Pebble build output
+flipper_face/build/
+*.pbw
+.lock-waf*
+node_modules/
+
+# Local working files (screenshots, sheets, previews)
+build/
+
+# Flipper firmware checkout: clone it yourself (see README)
+source/
+
+__pycache__/
+*.pyc
