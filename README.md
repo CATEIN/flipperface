@@ -135,7 +135,7 @@ To add or swap animations, edit `ANIMS` in `build_assets.py`. `L1_BadBattery` mu
 cd flipper_face
 pebble publish --non-interactive --name "Flipper Face" \
   --description "$(sed -n '/^## Description/,/^## Release/p' ../store/listing.md | sed '1d;$d')" \
-  --source https://github.com/<your-account>/flipper-face \
+  --source https://github.com/CATEIN/flipperface \
   --icon-small ../store/icon_small.png --icon-large ../store/icon_large.png \
   --screenshots ../store/screenshots/*.png --release-notes "First release."
 ```
