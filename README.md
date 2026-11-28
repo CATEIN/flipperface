@@ -9,7 +9,7 @@ white).
 
 | Time 2 | Round 2 | 2 Duo |
 | --- | --- | --- |
-| ![](store/screenshots/emery_2_hacking.png) | ![](store/screenshots/gabbro_3_mad_fist.png) | ![](store/screenshots/flint_4_cry.png) |
+| ![](store/screenshots/emery_0_hacking.gif) | ![](store/screenshots/gabbro_0_hacking.gif) | ![](store/screenshots/flint_0_hacking.gif) |
 
 **Get it:** [Flipper Face on the Pebble app store](https://apps.rePebble.com/5cab6917b6084121befaf5a6)
 
@@ -103,9 +103,11 @@ tools/emu_settings.sh    (WSL) send settings to the emulator and screenshot, e.g
 tools/store_shots.sh     (WSL) candidate store screenshots into build/store_raw
 tools/store_art.py       store/icon_large.png, icon_small.png
 tools/banners.py         banner options in store/banners (store/banner.png is banner_3)
+tools/render_face.py     Python port of main.c's drawing: store GIFs (`gif`), and `check` diffs it
+                         against an emulator screenshot (pixel-exact on all three watches)
 tools/match_shot.py      which Flipper frame a screenshot shows (decoder check)
 tools/sheet.py           grid of screenshots, for picking
-store/                   app store listing text, icons, banner and screenshots
+store/                   app store listing text, icons, banner, screenshots and GIFs
 ```
 
 ## Building

@@ -10,6 +10,7 @@ Copy these into the repebble developer portal (or pass them to `pebble publish`,
 - **Icons:** `icon_large.png` (144×144), `icon_small.png` (48×48)
 - **Banner:** `banner.png` (720×320)
 - **Screenshots:** `screenshots/<platform>_N_<animation>.png`, 5 per platform
+- **GIFs:** `screenshots/<platform>_0_hacking.gif`, one per platform (made by `tools/render_face.py gif`)
 
 ## Short description
 
