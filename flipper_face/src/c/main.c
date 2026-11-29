@@ -81,7 +81,7 @@ static void fill_screen_rect(int x0, int y0, int w, int h, int color) {
   }
 }
 
-static inline void dot(int x, int y, int color) {
+static void dot(int x, int y, int color) {
   if (x < s_clip_x0 || y < s_clip_y0 || x >= s_clip_x1 || y >= s_clip_y1) return;
   fill_screen_rect(s_ox + x * s_scale, s_oy + y * s_scale, s_scale, s_scale, color);
 }
@@ -149,23 +149,47 @@ static const FGlyph *glyph(const FFont *f, char c) {
   return g->dx || g->w ? g : NULL;
 }
 
+// Flipper's fonts are ASCII only: DEG ('\x7f') draws a 3x3 degree ring at cap height.
+#define DEG '\x7f'
+#define DEG_DX 4
+
 // u8g2_GetStrWidth: the advances, with the last glyph counted by its ink instead.
 static int str_width(const FFont *f, const char *s) {
   int w = 0;
   const FGlyph *last = NULL;
+  bool last_deg = false;
   for (; *s && *s != '\n'; s++) {
+    if (*s == DEG) {
+      w += DEG_DX;
+      last = NULL;
+      last_deg = true;
+      continue;
+    }
     const FGlyph *g = glyph(f, *s);
     if (!g) continue;
     w += g->dx;
     last = g;
+    last_deg = false;
   }
   if (last && last->w) w += last->w + last->xo - last->dx;
+  if (last_deg) w -= DEG_DX - 3;
   return w;
 }
 
 // Transparent text with its baseline at y (u8g2 font mode 1).
+static void dot(int x, int y, int color);
+
 static void draw_str(const FFont *f, int x, int y, const char *s, int color) {
   for (; *s && *s != '\n'; s++) {
+    if (*s == DEG) {
+      int top = y - f->ascent;
+      dot(x + 1, top, color);
+      dot(x, top + 1, color);
+      dot(x + 2, top + 1, color);
+      dot(x + 1, top + 2, color);
+      x += DEG_DX;
+      continue;
+    }
     const FGlyph *g = glyph(f, *s);
     if (!g) continue;
     if (g->w) {
@@ -421,8 +445,23 @@ typedef struct {
   uint8_t paper;  // background GColor (argb), colour watches
   uint8_t awake;  // seconds to animate after opening / a flick; AWAKE_ALWAYS: always
   uint8_t hide_bubbles;  // 1: no speech bubbles (0, the old padding byte, shows them)
+  // Added in 1.1; older saved settings are shorter and keep these defaults.
+  uint8_t bedtime;    // hour the dolphin goes to bed, BEDTIME_OFF: never
+  uint8_t wake_hour;  // hour it gets up
+  uint8_t music;      // 1: the DJ dolphin while the phone plays music
+  uint8_t show_temp;  // 1: the temperature from the phone's weather plugin
 } Settings;
-static Settings s_settings = {DEFAULT_MASK, -1, GColorOrangeARGB8, 30, 0};
+#define BEDTIME_OFF 255
+static Settings s_settings = {DEFAULT_MASK, -1, GColorOrangeARGB8, 30, 0, 23, 7, 1, 1};
+
+// The temperature from the phone ("72"; drawn as 72°), kept so the face has it on launch.
+#define WEATHER_KEY 2
+#define WEATHER_MAX_AGE (3 * 60 * 60)
+typedef struct {
+  char temp[8];
+  uint32_t at;
+} Weather;
+static Weather s_weather;
 
 // ------------------------------------------------------------------ watch state
 static Window *s_window;
@@ -430,6 +469,8 @@ static Layer *s_layer;
 static struct tm s_now;
 static BatteryChargeState s_batt;
 static bool s_connected;
+static bool s_music_playing;  // from the phone's music source (Android)
+static int s_context = -1;    // animation forced by what's going on (-1: the normal rotation)
 
 static void schedule(void);
 
@@ -464,8 +505,8 @@ static bool in_pool(int i) {
 // `force`: also reload when the current one is no longer allowed.
 static void choose_anim(bool force) {
   int want = -1;
-  if (battery_low()) {
-    want = ANIM_BAD_BATTERY;
+  if (s_context >= 0) {
+    return;  // a context animation is showing; update_context() decides when it ends
   } else if (force && s_anim >= 0 && in_pool(s_anim)) {
     return;
   } else {
@@ -503,6 +544,49 @@ static void choose_anim(bool force) {
 static void wake(void) {
   s_awake_until = time(NULL) + (s_settings.awake == AWAKE_ALWAYS ? 0 : s_settings.awake);
   schedule();
+}
+
+// In bed: between bedtime and the wake-up hour, or whenever Health says the wearer is asleep.
+static bool asleep(void) {
+  if (s_settings.bedtime == BEDTIME_OFF) return false;
+#if defined(PBL_HEALTH)
+  if (health_service_peek_current_activities() & (HealthActivitySleep | HealthActivityRestfulSleep)) {
+    return true;
+  }
+#endif
+  int h = s_now.tm_hour, b = s_settings.bedtime, e = s_settings.wake_hour;
+  return b <= e ? (h >= b && h < e) : (h >= b || h < e);
+}
+
+// What the dolphin should be doing regardless of the rotation, most important first.
+static int context_anim(void) {
+  if (battery_low()) return ANIM_BAD_BATTERY;
+  if (s_settings.music && s_music_playing) return ANIM_DJ;
+  if (asleep()) return ANIM_SLEEP;
+  return -1;
+}
+
+// Switch when the context changes: into it, or out of it (out of bed: the wake-up animation).
+static void update_context(void) {
+  int want = context_anim();
+  if (want == s_context) return;
+  int was = s_context;
+  s_context = want;
+  if (want >= 0) {
+    if (want != s_anim) load_anim(want);
+  } else if (was == ANIM_SLEEP) {
+    load_anim(ANIM_WAKE_UP);
+  } else {
+    choose_anim(false);
+  }
+  activate();
+  wake();
+  if (s_layer) layer_mark_dirty(s_layer);
+}
+
+static bool have_temp(void) {
+  return s_settings.show_temp && s_weather.temp[0] &&
+         (uint32_t)time(NULL) - s_weather.at < WEATHER_MAX_AGE;
 }
 
 // ------------------------------------------------------------------ drawing
@@ -653,12 +737,43 @@ static void draw_desktop(void) {
   draw_status_bar();
 }
 
-static void draw_centered(const FFont *f, int cx_px, int y_px, int scale, const char *s) {
+// Text whose left edge is at x_px (screen pixels), top of capitals at y_px.
+static void draw_left(const FFont *f, int x_px, int y_px, int scale, const char *s) {
   int w = str_width(f, s);
-  canvas_set(cx_px - w * scale / 2, y_px, scale, w + 2, f->height + 4);
+  canvas_set(x_px, y_px, scale, w + 2, f->height + 4);
   s_clip_x0 = -2;
   s_clip_y0 = -4;
   draw_str(f, 0, f->ascent, s, INK);
+}
+
+static void draw_centered(const FFont *f, int cx_px, int y_px, int scale, const char *s) {
+  draw_left(f, cx_px - str_width(f, s) * scale / 2, y_px, scale, s);
+}
+
+// The date on the left and the temperature on the right (just the date, centred, without one).
+// The month is dropped when both don't fit.
+#define ROW_GAP 8
+static void draw_date_row(int left, int right, int y, bool spread) {
+  char date[16], temp[10];
+  strftime(date, sizeof(date), "%a %d %b", &s_now);
+  if (!have_temp()) {
+    draw_centered(&FONT_PRIMARY, (left + right) / 2, y, DATE_S, date);
+    return;
+  }
+  snprintf(temp, sizeof(temp), "%s%c", s_weather.temp, DEG);
+  int tw = str_width(&FONT_PRIMARY, temp) * DATE_S;
+  if ((str_width(&FONT_PRIMARY, date) + ROW_GAP) * DATE_S + tw > right - left) {
+    strftime(date, sizeof(date), "%a %d", &s_now);
+  }
+  int dw = str_width(&FONT_PRIMARY, date) * DATE_S;
+  if (spread) {
+    draw_left(&FONT_PRIMARY, left, y, DATE_S, date);
+    draw_left(&FONT_PRIMARY, right - tw, y, DATE_S, temp);
+  } else {
+    int x = (left + right - (dw + ROW_GAP * DATE_S + tw)) / 2;
+    draw_left(&FONT_PRIMARY, x, y, DATE_S, date);
+    draw_left(&FONT_PRIMARY, x + dw + ROW_GAP * DATE_S, y, DATE_S, temp);
+  }
 }
 
 static void update_proc(Layer *layer, GContext *ctx) {
@@ -685,23 +800,24 @@ static void update_proc(Layer *layer, GContext *ctx) {
   int w = bounds.size.w, h = bounds.size.h;
   int desk_px_w = DESK_W * DESK_S, desk_px_h = DESK_H * DESK_S;
 
-  char time_str[8], date_str[16];
+  char time_str[8];
   format_clock(time_str, sizeof(time_str));
-  strftime(date_str, sizeof(date_str), "%a %d %b", &s_now);
 
 #if defined(PBL_ROUND)
   int desk_y = (h - desk_px_h) / 2;
   int time_h = FONT_BIG_NUMBERS.ascent * TIME_S;
   draw_centered(&FONT_BIG_NUMBERS, w / 2, desk_y - time_h - 10, TIME_S, time_str);
-  draw_centered(&FONT_PRIMARY, w / 2, desk_y + desk_px_h + 10, DATE_S, date_str);
+  // the circle is narrow down here: keep the pair together in the middle
+  draw_date_row(36, w - 36, desk_y + desk_px_h + 10, false);
 #else
   int desk_y = PBL_IF_COLOR_ELSE(4, 2);
   int below = desk_y + desk_px_h;
   int time_h = FONT_BIG_NUMBERS.ascent * TIME_S;
   int date_h = FONT_PRIMARY.ascent * DATE_S;
   int gap = (h - below - time_h - date_h) / 3;
+  int margin = (w - desk_px_w) / 2 > 6 ? (w - desk_px_w) / 2 : 6;
   draw_centered(&FONT_BIG_NUMBERS, w / 2, below + gap, TIME_S, time_str);
-  draw_centered(&FONT_PRIMARY, w / 2, below + gap * 2 + time_h, DATE_S, date_str);
+  draw_date_row(margin, w - margin, below + gap * 2 + time_h, true);
 #endif
 
   canvas_set((w - desk_px_w) / 2, desk_y, DESK_S, DESK_W, DESK_H);
@@ -714,8 +830,8 @@ static void update_proc(Layer *layer, GContext *ctx) {
 // ------------------------------------------------------------------ events
 static void tick_handler(struct tm *t, TimeUnits changed) {
   s_now = *t;
-  if (battery_low() != (s_anim == ANIM_BAD_BATTERY) ||
-      time(NULL) - s_anim_started >= (s_hdr.duration ? s_hdr.duration : 3600)) {
+  update_context();
+  if (s_context < 0 && time(NULL) - s_anim_started >= (s_hdr.duration ? s_hdr.duration : 3600)) {
     int before = s_anim;
     choose_anim(false);
     if (s_anim != before) wake();
@@ -729,14 +845,17 @@ static void tap_handler(AccelAxisType axis, int32_t direction) {
 }
 
 static void battery_handler(BatteryChargeState state) {
-  bool was_low = battery_low();
   s_batt = state;
-  if (battery_low() != was_low) choose_anim(true);
+  update_context();
   layer_mark_dirty(s_layer);
 }
 
 static void connection_handler(bool connected) {
   s_connected = connected;
+  if (!connected && s_music_playing) {  // no phone, no news of the music stopping
+    s_music_playing = false;
+    update_context();
+  }
   layer_mark_dirty(s_layer);
 }
 
@@ -747,7 +866,37 @@ static void apply_paper(void) {
 #endif
 }
 
+// Live data from the phone: the temperature and whether music is playing.
+static bool live_data(DictionaryIterator *it) {
+  bool any = false;
+  Tuple *t;
+  if ((t = dict_find(it, MESSAGE_KEY_TEMP))) {
+    strncpy(s_weather.temp, t->value->cstring, sizeof(s_weather.temp) - 1);
+    s_weather.temp[sizeof(s_weather.temp) - 1] = 0;
+    s_weather.at = (uint32_t)time(NULL);
+    persist_write_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
+    any = true;
+  }
+  if ((t = dict_find(it, MESSAGE_KEY_MUSIC_PLAYING))) {
+    s_music_playing = t->value->int32 != 0;
+    update_context();
+    any = true;
+  }
+  if (any) layer_mark_dirty(s_layer);
+  return any;
+}
+
 static void inbox_handler(DictionaryIterator *it, void *ctx) {
+  live_data(it);
+  // Settings arrive whole from the settings page, but any one of them makes this a settings message.
+  const uint32_t SETTING_KEYS[] = {  // MESSAGE_KEY_* are variables, so not static
+      MESSAGE_KEY_ANIM_MASK, MESSAGE_KEY_ANIM_PIN, MESSAGE_KEY_PAPER, MESSAGE_KEY_AWAKE, MESSAGE_KEY_BUBBLES,
+      MESSAGE_KEY_BEDTIME, MESSAGE_KEY_WAKE_HOUR, MESSAGE_KEY_MUSIC, MESSAGE_KEY_SHOW_TEMP};
+  bool settings = false;
+  for (size_t i = 0; i < ARRAY_LENGTH(SETTING_KEYS) && !settings; i++) {
+    settings = dict_find(it, SETTING_KEYS[i]) != NULL;
+  }
+  if (!settings) return;
   Tuple *t;
   if ((t = dict_find(it, MESSAGE_KEY_ANIM_MASK))) s_settings.mask = (uint32_t)t->value->int32 & DEFAULT_MASK;
   if ((t = dict_find(it, MESSAGE_KEY_ANIM_PIN))) {
@@ -757,8 +906,16 @@ static void inbox_handler(DictionaryIterator *it, void *ctx) {
   if ((t = dict_find(it, MESSAGE_KEY_PAPER))) s_settings.paper = (uint8_t)t->value->int32;
   if ((t = dict_find(it, MESSAGE_KEY_AWAKE))) s_settings.awake = (uint8_t)t->value->int32;
   if ((t = dict_find(it, MESSAGE_KEY_BUBBLES))) s_settings.hide_bubbles = t->value->int32 ? 0 : 1;
+  if ((t = dict_find(it, MESSAGE_KEY_BEDTIME))) {
+    int b = t->value->int32;
+    s_settings.bedtime = b >= 0 && b < 24 ? b : BEDTIME_OFF;
+  }
+  if ((t = dict_find(it, MESSAGE_KEY_WAKE_HOUR))) s_settings.wake_hour = (uint8_t)(t->value->int32 % 24);
+  if ((t = dict_find(it, MESSAGE_KEY_MUSIC))) s_settings.music = t->value->int32 ? 1 : 0;
+  if ((t = dict_find(it, MESSAGE_KEY_SHOW_TEMP))) s_settings.show_temp = t->value->int32 ? 1 : 0;
   persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
   apply_paper();
+  update_context();
   choose_anim(true);
   activate();
   wake();
@@ -779,12 +936,14 @@ static void window_unload(Window *window) {
 static void init(void) {
   srand(time(NULL));
   if (persist_exists(SETTINGS_KEY)) persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
+  if (persist_exists(WEATHER_KEY)) persist_read_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
   apply_paper();
   time_t now = time(NULL);
   s_now = *localtime(&now);
   s_batt = battery_state_service_peek();
   s_connected = connection_service_peek_pebble_app_connection();
-  choose_anim(false);
+  update_context();
+  if (s_anim < 0) choose_anim(false);
 
   s_window = window_create();
   window_set_window_handlers(s_window, (WindowHandlers){.load = window_load, .unload = window_unload});

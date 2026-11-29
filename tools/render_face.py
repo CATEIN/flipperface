@@ -1,7 +1,8 @@
 """Draws the face as the watch does (a port of src/c/main.c), for store GIFs and checks.
 
   python -I tools/render_face.py gif <platform> <anim index> <out.gif> [bubble slot]
-  python -I tools/render_face.py check <platform> <screenshot.png>   (finds the matching frame)
+  python -I tools/render_face.py check <platform> <screenshot.png> [clock] [temp]
+                                     (finds the matching frame; e.g. check emery shot.png 14:08 -12)
 
 Uses the built data (flipper_face/resources/data/anim_NN.bin) and the u8g2 fonts in gen_assets.h's
 source, so it needs source/fw only for the fonts and status bar. Colours are the emulator's, to match
@@ -29,6 +30,8 @@ PALETTE = {True: ((230, 110, 107), (0, 0, 0)), False: ((255, 255, 255), (0, 0, 0
 OUTSIDE = (0, 0, 0)  # beyond the Round 2's circle
 DESK_H = 64
 INK, PAPER = 1, 0
+DEG, DEG_DX = '\x7f', 4  # main.c's degree ring
+ROW_GAP = 8
 
 _src = open(os.path.join(FW, 'lib', 'u8g2', 'u8g2_fonts.c'), encoding='latin-1').read()
 FONTS = {k: B.load_u8g2_font(_src, v) for k, v in B.FONTS.items()}
@@ -143,19 +146,31 @@ class Face:
     # ------------------------------------------------ text
     @staticmethod
     def str_width(f, s):
-        w, last = 0, None
+        w, last, last_deg = 0, None, False
         for ch in s.split('\n')[0]:
+            if ch == DEG:
+                w += DEG_DX
+                last, last_deg = None, True
+                continue
             g = f['glyphs'].get(ord(ch))
             if not g:
                 continue
             w += g[4]
-            last = g
+            last, last_deg = g, False
         if last and last[0]:
             w += last[0] + last[2] - last[4]
+        if last_deg:
+            w -= DEG_DX - 3
         return w
 
     def draw_str(self, f, x, y, s, c):
         for ch in s.split('\n')[0]:
+            if ch == DEG:
+                top = y - f['ascent']
+                for dx, dy in ((1, 0), (0, 1), (2, 1), (1, 2)):
+                    self.dot(x + dx, top + dy, c)
+                x += DEG_DX
+                continue
             g = f['glyphs'].get(ord(ch))
             if not g:
                 continue
@@ -248,13 +263,37 @@ class Face:
             x += w + 2
         self.status_frame(0, left + 3)
 
-    def draw_centered(self, f, cx, y, scale, s):
+    def draw_left(self, f, x, y, scale, s):
         w = self.str_width(f, s)
-        self.canvas_set(cx - w * scale // 2, y, scale, w + 2, f['max_h'] + 4)
+        self.canvas_set(x, y, scale, w + 2, f['max_h'] + 4)
         self.cx0, self.cy0 = -2, -4
         self.draw_str(f, 0, f['ascent'], s, INK)
 
-    def draw(self, anim, frame_bits, bubble, clock='10:08', date='Sat 28 Nov', battery=80):
+    def draw_centered(self, f, cx, y, scale, s):
+        self.draw_left(f, cx - self.str_width(f, s) * scale // 2, y, scale, s)
+
+    def draw_date_row(self, date, short_date, temp, left, right, y, spread):
+        """main.c's draw_date_row()."""
+        f, S = FONTS['FONT_PRIMARY'], self.L['date_s']
+        if not temp:
+            self.draw_centered(f, (left + right) // 2, y, S, date)
+            return
+        t = temp + DEG
+        tw = self.str_width(f, t) * S
+        if (self.str_width(f, date) + ROW_GAP) * S + tw > right - left:
+            date = short_date
+        dw = self.str_width(f, date) * S
+        if spread:
+            self.draw_left(f, left, y, S, date)
+            self.draw_left(f, right - tw, y, S, t)
+        else:
+            x = (left + right - (dw + ROW_GAP * S + tw)) // 2
+            self.draw_left(f, x, y, S, date)
+            self.draw_left(f, x + dw + ROW_GAP * S, y, S, t)
+
+    def draw(self, anim, frame_bits, bubble, clock='10:08', date='Sat 28 Nov', battery=80, temp='',
+             short_date=None):
+        short_date = short_date or ' '.join(date.split()[:2])
         L = self.L
         w, h = L['w'], L['h']
         self.fill_rect(0, 0, w, h, PAPER)
@@ -264,14 +303,15 @@ class Face:
             desk_y = (h - dph) // 2
             th = big['ascent'] * L['time_s']
             self.draw_centered(big, w // 2, desk_y - th - 10, L['time_s'], clock)
-            self.draw_centered(prim, w // 2, desk_y + dph + 10, L['date_s'], date)
+            self.draw_date_row(date, short_date, temp, 36, w - 36, desk_y + dph + 10, False)
         else:
             desk_y = 4 if L['color'] else 2
             below = desk_y + dph
             th, dh = big['ascent'] * L['time_s'], prim['ascent'] * L['date_s']
             gap = (h - below - th - dh) // 3
             self.draw_centered(big, w // 2, below + gap, L['time_s'], clock)
-            self.draw_centered(prim, w // 2, below + gap * 2 + th, L['date_s'], date)
+            margin = max(6, (w - dpw) // 2)
+            self.draw_date_row(date, short_date, temp, margin, w - margin, below + gap * 2 + th, True)
         self.canvas_set((w - dpw) // 2, desk_y, L['s'], L['desk_w'], DESK_H)
         self.box(0, 0, L['desk_w'], DESK_H, PAPER)
         self.bits(0, DESK_H - anim['h'], L['desk_w'], anim['h'], 16, anim['crop'], frame_bits, 'solid')
@@ -373,12 +413,12 @@ def frame_sequence(a, slot, passive_ticks=4, tail_ticks=4):
     return seq
 
 
-def make_gif(platform, index, out, slot=0):
+def make_gif(platform, index, out, slot=0, temp='21'):
     face = Face(platform)
     a = load_anim(index, face.L['desk_w'])
     frames = []
     for bits, bubble in frame_sequence(a, slot):
-        face.draw(a, bits, bubble)
+        face.draw(a, bits, bubble, temp=temp)
         frames.append(face.image())
     ms = 1000 // (a['rate'] or 2)
     pal = [frames[0].quantize(colors=4, method=Image.Quantize.MEDIANCUT)]
@@ -388,7 +428,7 @@ def make_gif(platform, index, out, slot=0):
     return len(frames)
 
 
-def check(platform, shot):
+def check(platform, shot, clock='10:08', temp=''):
     """Best match between a screenshot and any frame/bubble state the renderer can draw."""
     face = Face(platform)
     target = Image.open(shot).convert('RGB')
@@ -400,7 +440,7 @@ def check(platform, shot):
         for slot in range(4):
             states += [s for s in frame_sequence(a, slot) if s[1]]
         for bits, bubble in states:
-            face.draw(a, bits, bubble)
+            face.draw(a, bits, bubble, clock=clock, temp=temp)
             im = face.image().load()
             diff = sum(1 for y in range(face.L['h']) for x in range(face.L['w']) if im[x, y] != tp[x, y])
             if best is None or diff < best[0]:
@@ -414,5 +454,5 @@ if __name__ == '__main__':
     if sys.argv[1] == 'gif':
         n = make_gif(sys.argv[2], int(sys.argv[3]), sys.argv[4], int(sys.argv[5]) if len(sys.argv) > 5 else 0)
         print('%s: %d frames' % (sys.argv[4], n))
-    else:
-        print(check(sys.argv[2], sys.argv[3]))
+    else:  # check <platform> <shot> [clock] [temp]
+        print(check(*sys.argv[2:]))

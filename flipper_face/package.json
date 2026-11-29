@@ -1,7 +1,7 @@
 {
   "name": "flipper_face",
   "author": "CATEIN",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "keywords": [
     "pebble-app"
   ],
@@ -142,8 +142,31 @@
       "ANIM_PIN",
       "PAPER",
       "AWAKE",
-      "BUBBLES"
+      "BUBBLES",
+      "BEDTIME",
+      "WAKE_HOUR",
+      "MUSIC",
+      "SHOW_TEMP",
+      "TEMP",
+      "MUSIC_PLAYING"
     ],
-    "enableMultiJS": true
+    "enableMultiJS": true,
+    "usesPermissions": [
+      {
+        "name": "Location",
+        "reason": "To show the temperature where you are",
+        "required": false
+      },
+      {
+        "name": "ReadMusic",
+        "reason": "To show the DJ dolphin while your phone plays music (Android)",
+        "required": false
+      },
+      {
+        "name": "Health",
+        "reason": "To put the dolphin to bed while you sleep",
+        "required": false
+      }
+    ]
   }
 }

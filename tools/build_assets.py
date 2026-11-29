@@ -458,7 +458,9 @@ def main():
             js['icons'][cname] = {'w': width, 'h': 11, 'bits': b64(bits)}
     out.append('')
     out.append('#define ANIM_COUNT %d' % len(ANIMS))
-    out.append('#define ANIM_BAD_BATTERY %d' % (len(ANIMS) - 1))
+    for i, rel in enumerate(ANIMS):  # ANIM_SLEEP, ANIM_DJ, ANIM_BAD_BATTERY, ...
+        out.append('#define ANIM_%s %d' % (re.sub(r'\W+', '_', display_name(rel)).upper(), i))
+    assert display_name(ANIMS[-1]) == 'Bad Battery'
     out.append('static const uint8_t ANIM_WEIGHTS[ANIM_COUNT] = {%s};' % ','.join(str(w) for _, w in table))
     out.append('static const uint32_t ANIM_RES[ANIM_COUNT] = {%s};' % ','.join(
         'RESOURCE_ID_ANIM_%02d' % i for i in range(len(ANIMS))))

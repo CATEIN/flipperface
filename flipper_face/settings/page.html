@@ -100,6 +100,24 @@
   <label for="bubbles"><div>Speech bubbles<small>What the dolphin says during its animations</small></div></label>
   <input type="checkbox" id="bubbles">
 </div>
+<div class="row">
+  <div>Bedtime<small>The dolphin sleeps from this hour, and whenever your watch sees you asleep</small></div>
+  <select id="bedtime"><option value="-1">Off</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option></select>
+</div>
+<div class="row" id="wake-row">
+  <div>Wake up<small>It gets up (with its wake-up animation) at</small></div>
+  <select id="wake"><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option></select>
+</div>
+<div class="row">
+  <label for="music"><div>DJ while music plays<small>When your phone is playing music. Android only.</small></div></label>
+  <input type="checkbox" id="music">
+</div>
+
+<h2>Face</h2>
+<div class="row">
+  <label for="temp"><div>Temperature<small>From the weather in the Pebble app, next to the date (the preview shows a sample)</small></div></label>
+  <input type="checkbox" id="temp">
+</div>
 
 <button class="big" id="save">Save</button>
 <button class="big" id="reset">Reset to defaults</button>
@@ -312,20 +330,32 @@ function glyph(f, ch) {
   return g[4] || g[0] ? g : null;
 }
 
+// Flipper's fonts are ASCII only: DEG draws a 3x3 degree ring at cap height (main.c's DEG).
+var DEG = '\x7f', DEG_DX = 4;
+
 function strWidth(f, s) {
-  var w = 0, last = null;
+  var w = 0, last = null, lastDeg = false;
   for (var i = 0; i < s.length && s[i] !== '\n'; i++) {
+    if (s[i] === DEG) { w += DEG_DX; last = null; lastDeg = true; continue; }
     var g = glyph(f, s[i]);
     if (!g) continue;
     w += g[4];
     last = g;
+    lastDeg = false;
   }
   if (last && last[0]) w += last[0] + last[2] - last[4];
+  if (lastDeg) w -= DEG_DX - 3;
   return w;
 }
 
 function drawStr(f, x, y, s, color) {
   for (var i = 0; i < s.length && s[i] !== '\n'; i++) {
+    if (s[i] === DEG) {
+      var top = y - f.ascent;
+      dot(x + 1, top, color); dot(x, top + 1, color); dot(x + 2, top + 1, color); dot(x + 1, top + 2, color);
+      x += DEG_DX;
+      continue;
+    }
     var g = glyph(f, s[i]);
     if (!g) continue;
     if (g[0]) bits(x + g[2], y - (g[1] + g[3]), g[0], g[1], (g[0] + 7) >> 3, 0, f.bits, g[5],
@@ -522,12 +552,35 @@ function drawDesktop(d) {
   drawStatusBar(d);
 }
 
-function drawCentered(f, cx, y, scale, s) {
+function drawLeft(f, x, y, scale, s) {
   var w = strWidth(f, s);
-  canvasSet(cx - (w * scale >> 1), y, scale, w + 2, f.height + 4);
+  canvasSet(x, y, scale, w + 2, f.height + 4);
   CX0 = -2;
   CY0 = -4;
   drawStr(f, 0, f.ascent, s, INK);
+}
+
+function drawCentered(f, cx, y, scale, s) {
+  drawLeft(f, cx - (strWidth(f, s) * scale >> 1), y, scale, s);
+}
+
+// main.c's draw_date_row(): the date left, the temperature right; the month goes if both don't fit.
+var SAMPLE_TEMP = '21', ROW_GAP = 8;
+function drawDateRow(d, left, right, y, spread) {
+  var F = FONTS.FONT_PRIMARY, S = P.dateS;
+  var date = DAYS[d.getDay()] + ' ' + pad2(d.getDate()) + ' ' + MONTHS[d.getMonth()];
+  if (!state.temp) { drawCentered(F, (left + right) >> 1, y, S, date); return; }
+  var temp = SAMPLE_TEMP + DEG, tw = strWidth(F, temp) * S;
+  if ((strWidth(F, date) + ROW_GAP) * S + tw > right - left) date = DAYS[d.getDay()] + ' ' + pad2(d.getDate());
+  var dw = strWidth(F, date) * S;
+  if (spread) {
+    drawLeft(F, left, y, S, date);
+    drawLeft(F, right - tw, y, S, temp);
+  } else {
+    var x = (left + right - (dw + ROW_GAP * S + tw)) >> 1;
+    drawLeft(F, x, y, S, date);
+    drawLeft(F, x + dw + ROW_GAP * S, y, S, temp);
+  }
 }
 
 var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -538,19 +591,20 @@ function render() {
   var d = new Date();
   fillScreenRect(0, 0, P.w, P.h, PAPER);
   var deskPxW = P.deskW * P.s, deskPxH = DESK_H * P.s;
-  var timeStr = clockStr(d), dateStr = DAYS[d.getDay()] + ' ' + pad2(d.getDate()) + ' ' + MONTHS[d.getMonth()];
+  var timeStr = clockStr(d);
   var deskY;
   if (P.round) {
     deskY = (P.h - deskPxH) >> 1;
     var timeH = FONTS.FONT_BIG_NUMBERS.ascent * P.timeS;
     drawCentered(FONTS.FONT_BIG_NUMBERS, P.w >> 1, deskY - timeH - 10, P.timeS, timeStr);
-    drawCentered(FONTS.FONT_PRIMARY, P.w >> 1, deskY + deskPxH + 10, P.dateS, dateStr);
+    drawDateRow(d, 36, P.w - 36, deskY + deskPxH + 10, false);
   } else {
     deskY = P.color ? 4 : 2;
     var below = deskY + deskPxH, th = FONTS.FONT_BIG_NUMBERS.ascent * P.timeS;
     var dh = FONTS.FONT_PRIMARY.ascent * P.dateS, gap = ((P.h - below - th - dh) / 3) | 0;
+    var margin = Math.max(6, (P.w - deskPxW) >> 1);
     drawCentered(FONTS.FONT_BIG_NUMBERS, P.w >> 1, below + gap, P.timeS, timeStr);
-    drawCentered(FONTS.FONT_PRIMARY, P.w >> 1, below + gap * 2 + th, P.dateS, dateStr);
+    drawDateRow(d, margin, P.w - margin, below + gap * 2 + th, true);
   }
   canvasSet((P.w - deskPxW) >> 1, deskY, P.s, P.deskW, DESK_H);
   drawDesktop(d);
@@ -573,8 +627,13 @@ function blit() {
 }
 
 // ------------------------------------------------------------------ page
-var state = {mask: SETTINGS.mask, pin: SETTINGS.pin, paper: SETTINGS.paper, awake: SETTINGS.awake,
-             bubbles: SETTINGS.bubbles};
+var KEYS = ['mask', 'pin', 'paper', 'awake', 'bubbles', 'bedtime', 'wake', 'music', 'temp'];
+function copyOf(from) {
+  var out = {};
+  KEYS.forEach(function(k) { out[k] = from[k]; });
+  return out;
+}
+var state = copyOf(SETTINGS);
 var timer = null;
 
 function setPlatform(name) {
@@ -644,7 +703,8 @@ function buildGrid() {
       };
       label.appendChild(cb);
       var t = document.createElement('div');
-      t.innerHTML = a.name + '<small>weight ' + a.weight + '</small>';
+      var role = {Sleep: 'bedtime', Dj: 'music', 'Wake up': 'waking up'}[a.name];
+      t.innerHTML = a.name + '<small>' + (role ? 'also at ' + role : 'weight ' + a.weight) + '</small>';
       label.appendChild(t);
     }
     card.appendChild(label);
@@ -680,6 +740,11 @@ function syncForm() {
   document.getElementById('mode-pin').checked = state.pin >= 0;
   document.getElementById('awake').value = String(state.awake);
   document.getElementById('bubbles').checked = state.bubbles;
+  document.getElementById('bedtime').value = String(state.bedtime);
+  document.getElementById('wake').value = String(state.wake);
+  document.getElementById('wake-row').style.display = state.bedtime < 0 ? 'none' : '';
+  document.getElementById('music').checked = state.music;
+  document.getElementById('temp').checked = state.temp;
   syncChecks();
 }
 
@@ -702,20 +767,24 @@ document.getElementById('mode-rotate').onchange = function() { state.pin = -1; }
 document.getElementById('mode-pin').onchange = function() { state.pin = animIndex; };
 document.getElementById('awake').onchange = function(e) { state.awake = Number(e.target.value); };
 document.getElementById('bubbles').onchange = function(e) { state.bubbles = e.target.checked; render(); };
+document.getElementById('bedtime').onchange = function(e) { state.bedtime = Number(e.target.value); syncForm(); };
+document.getElementById('wake').onchange = function(e) { state.wake = Number(e.target.value); };
+document.getElementById('music').onchange = function(e) { state.music = e.target.checked; };
+document.getElementById('temp').onchange = function(e) { state.temp = e.target.checked; render(); };
 document.getElementById('all').onclick = function(e) { e.preventDefault(); state.mask = Math.pow(2, BAD_BATTERY) - 1; syncChecks(); };
 document.getElementById('none').onclick = function(e) { e.preventDefault(); state.mask = 0; syncChecks(); };
 
 function current() {
-  var pin = document.getElementById('mode-pin').checked ? animIndex : -1;
-  return {mask: state.mask, pin: pin, paper: state.paper, awake: state.awake, bubbles: state.bubbles};
+  var out = copyOf(state);
+  out.pin = document.getElementById('mode-pin').checked ? animIndex : -1;
+  return out;
 }
 
 document.getElementById('save').onclick = function() {
   location.href = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(current()));
 };
 document.getElementById('reset').onclick = function() {
-  state = {mask: DEFAULTS.mask, pin: DEFAULTS.pin, paper: DEFAULTS.paper, awake: DEFAULTS.awake,
-           bubbles: DEFAULTS.bubbles};
+  state = copyOf(DEFAULTS);
   syncForm();
   Array.prototype.forEach.call(document.querySelectorAll('.swatch'), function(s, i) {
     s.className = 'swatch' + (PAPERS[i][0] === state.paper ? ' on' : '');

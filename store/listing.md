@@ -5,7 +5,7 @@ Copy these into the repebble developer portal (or pass them to `pebble publish`,
 - **Name:** Flipper Face
 - **Type:** Watchface
 - **Platforms:** Pebble Time 2 (emery), Pebble Round 2 (gabbro), Pebble 2 Duo (flint)
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 - **Source:** https://github.com/CATEIN/flipperface
 - **Icons:** `icon_large.png` (144×144), `icon_small.png` (48×48)
 - **Banner:** `banner.png` (720×320)
@@ -28,12 +28,21 @@ the top, and the dolphin living its life underneath, with a big clock and the da
 - The status bar shows the watch battery (with the charging bolt), whether your phone is connected,
   and the time.
 - At 10% battery, Ms. Battery reads the breaking news.
+- The dolphin goes to bed at bedtime (and whenever your watch sees you asleep), and gets up in the morning.
+- The DJ dolphin comes out while your phone plays music (Android).
+- The temperature from your Pebble app's weather, next to the date.
 - Settings with a live preview: browse every animation, choose which ones rotate or keep one, pick
-  the screen colour, hide the speech bubbles, and choose how long it animates.
+  the screen colour, hide the speech bubbles, set bedtime, and choose how long it animates.
 - Pixel-exact Flipper art, fonts and status bar, taken from Flipper's open-source firmware.
 
 Unofficial fan project, not affiliated with Flipper Devices Inc. Flipper Zero's art and fonts are
 GPL-3.0, and so is this face. Source on GitHub.
+
+## Release notes (1.1.0)
+
+The dolphin now follows your day: it sleeps at bedtime (and when your watch sees you asleep), wakes
+up in the morning, and DJs while your phone plays music (Android). The temperature from the Pebble
+app's weather sits next to the date. New settings for bedtime, music and temperature.
 
 ## Release notes (1.0.0)
 

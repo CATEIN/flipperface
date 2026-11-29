@@ -18,7 +18,7 @@ pebble emu-battery --emulator "$p" --percent 80 >/dev/null 2>&1
 pebble emu-bt-connection --emulator "$p" --connected yes >/dev/null 2>&1
 sleep 2
 for a in "$@"; do
-  bash "$here/tools/emu_settings.sh" "$p" tmp ANIM_PIN=$a PAPER=244 AWAKE=255 BUBBLES=1 >/dev/null
+  bash "$here/tools/emu_settings.sh" "$p" tmp ANIM_PIN=$a PAPER=244 AWAKE=255 BUBBLES=1 MUSIC=0 TEMP=s:21 >/dev/null
   for n in 1 2 3 4 5; do
     pebble screenshot --emulator "$p" --no-open "$out/${p}_${a}_${n}.png" >/dev/null 2>&1
     sleep 0.6
