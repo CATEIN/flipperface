@@ -1,7 +1,7 @@
 {
   "name": "flipper_face",
   "author": "CATEIN",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "keywords": [
     "pebble-app"
   ],
@@ -143,12 +143,18 @@
       "PAPER",
       "AWAKE",
       "BUBBLES",
-      "BEDTIME",
-      "WAKE_HOUR",
+      "SLEEP_MODE",
+      "WEEKEND",
+      "BED_MIN",
+      "WAKE_MIN",
+      "BED_MIN_WEEKEND",
+      "WAKE_MIN_WEEKEND",
       "MUSIC",
       "SHOW_TEMP",
       "TEMP",
-      "MUSIC_PLAYING"
+      "MUSIC_PLAYING",
+      "MUSIC_TITLE",
+      "MUSIC_ARTIST"
     ],
     "enableMultiJS": true,
     "usesPermissions": [

@@ -24,10 +24,12 @@ Unofficial fan project, not affiliated with Flipper Devices Inc.
 - **Status bar:** shows the watch battery (with the charging bolt), whether the phone is connected,
   and the time (12/24 h as the watch is set).
 - **Low battery:** at 10% or less, Ms. Battery reads the breaking news.
-- **Bedtime:** the dolphin sleeps from bedtime (default 23:00) until the wake-up hour (default 7:00),
-  and whenever the watch's Health sees you asleep. It gets up with the Wake up animation.
-- **Music:** the DJ dolphin while your phone plays music (Android, through the Pebble app's built-in
-  music source).
+- **Bedtime:** the dolphin sleeps on a schedule (default 23:00 to 7:00, to the minute, with optional
+  different times for Friday and Saturday nights), and/or whenever the watch's Health sees you
+  asleep. It gets up with the Wake up animation.
+- **Music:** the DJ dolphin dances for as long as your phone plays music, with the song and artist
+  under the clock in place of the date (shortened with "..." to fit). Android only, through the
+  Pebble app's built-in music source.
 - **Temperature:** next to the date, from the weather plugin chosen in the Pebble app (the month is
   dropped when both don't fit). Readings older than 3 hours are hidden.
 - **Battery use:** by default it animates for 30 s after the face opens or after a flick, then holds
@@ -44,7 +46,10 @@ way the watch draws it, for Time 2, Round 2 or 2 Duo (it starts on your watch). 
   White, Inchworm, Picton blue.
 - **Animate:** only on a flick, 10 s, 30 s, 1 min, or always.
 - **Speech bubbles:** on or off.
-- **Bedtime** and **wake-up** hours (or off), **DJ while music plays**, and **temperature** on or off.
+- **DJ while music plays**, and **temperature** on or off.
+- **Sleep:** what puts the dolphin to bed (the schedule, Health seeing you asleep, either, or never),
+  bedtime and wake-up times, and separate weekend times.
+- **Preview scenes:** Day, Music (the DJ with a sample song) and Bedtime.
 
 Low battery comes first, then music, then bedtime; otherwise the rotation (or the animation you
 picked) shows.
@@ -53,7 +58,8 @@ picked) shows.
 
 The temperature and the music state come from the Pebble app's plugin sources
 (`Pebble.subscribeToSource` in `src/pkjs/index.js`): `weather/location` (its `temperature`) and
-`music/track` (its `playing`, Android only). The face declares three optional permissions in
+`music/track` (its `playing`, `title` and `artist`, Android only; titles are cut down to the
+ASCII Flipper's fonts have). The face declares three optional permissions in
 `package.json`, which the Pebble app asks about on install: **Location** (weather), **ReadMusic**
 (music) and **Health** (sleep). Each feature quietly does nothing without its permission.
 

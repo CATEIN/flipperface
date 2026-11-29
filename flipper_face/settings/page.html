@@ -24,6 +24,9 @@
   .tabs { display: inline-flex; gap: 4px; margin-bottom: 8px; }
   .tabs button { padding: 5px 10px; font-size: 13px; border-radius: 6px; border: 1px solid #333; background: #1b1b1b; color: #aaa; margin: 0; width: auto; }
   .tabs button.on { background: #ff8200; border-color: #ff8200; color: #000; }
+  .scenes { margin: 8px 0 0; }
+  input[type=time] { font-size: 16px; padding: 5px 8px; border-radius: 6px; }
+  .sub-rows { padding-left: 14px; border-left: 2px solid #2a2a2a; }
   .screen { display: inline-block; padding: 8px; background: #2a2a2a; border-radius: 12px; }
   .screen.round { border-radius: 50%; padding: 12px; }
   canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
@@ -66,6 +69,9 @@
     <button id="flick" class="wide">Flick</button>
   </div>
   <div class="sub" id="sub"></div>
+  <div class="tabs scenes" id="scenes">
+    <button data-s="day" class="on">Day</button><button data-s="music">Music</button><button data-s="night">Bedtime</button>
+  </div>
 </div>
 
 <h2>Animations</h2>
@@ -101,16 +107,43 @@
   <input type="checkbox" id="bubbles">
 </div>
 <div class="row">
-  <div>Bedtime<small>The dolphin sleeps from this hour, and whenever your watch sees you asleep</small></div>
-  <select id="bedtime"><option value="-1">Off</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option></select>
-</div>
-<div class="row" id="wake-row">
-  <div>Wake up<small>It gets up (with its wake-up animation) at</small></div>
-  <select id="wake"><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option></select>
-</div>
-<div class="row">
-  <label for="music"><div>DJ while music plays<small>When your phone is playing music. Android only.</small></div></label>
+  <label for="music"><div>DJ while music plays<small>It dances for as long as your phone plays, with the song and artist under the clock. Android only.</small></div></label>
   <input type="checkbox" id="music">
+</div>
+
+<h2>Sleep</h2>
+<div class="row">
+  <div>Goes to bed<small>It gets up with its wake-up animation</small></div>
+  <select id="sleep">
+    <option value="1">At bedtime, or when you're asleep</option>
+    <option value="2">At bedtime</option>
+    <option value="3">When your watch sees you asleep</option>
+    <option value="0">Never</option>
+  </select>
+</div>
+<div id="schedule">
+  <div class="row">
+    <div>Bedtime</div>
+    <input type="time" id="bed" step="300">
+  </div>
+  <div class="row">
+    <div>Wake up</div>
+    <input type="time" id="wake" step="300">
+  </div>
+  <div class="row">
+    <label for="weekend"><div>Different times at weekends<small>Friday and Saturday nights</small></div></label>
+    <input type="checkbox" id="weekend">
+  </div>
+  <div class="sub-rows" id="weekend-rows">
+    <div class="row">
+      <div>Bedtime<small>Friday and Saturday</small></div>
+      <input type="time" id="bedWe" step="300">
+    </div>
+    <div class="row">
+      <div>Wake up<small>Saturday and Sunday</small></div>
+      <input type="time" id="wakeWe" step="300">
+    </div>
+  </div>
 </div>
 
 <h2>Face</h2>
@@ -587,8 +620,38 @@ var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var canvas = document.getElementById('watch'), ctx = canvas.getContext('2d'), img;
 
+// main.c's fit(): shortened with "..." until it fits (elements_string_fit_width()).
+function fit(f, text, maxW) {
+  if (strWidth(f, text) <= maxW) return text;
+  for (var len = text.length; len > 0; len--) {
+    var cut = text.slice(0, len - 1).replace(/ +$/, '') + '...';
+    if (strWidth(f, cut) <= maxW || len === 1) return cut;
+  }
+  return text;
+}
+
+var SAMPLE_TRACK = ['Song title', 'Artist'];
+function trackRowsH() {
+  return (FONTS.FONT_PRIMARY.ascent + 2 + FONTS.FONT_SECONDARY.ascent + 2) * P.dateS;
+}
+
+function drawTrack(y, margin) {
+  var fonts = [FONTS.FONT_PRIMARY, FONTS.FONT_SECONDARY];
+  for (var i = 0; i < 2; i++) {
+    var f = fonts[i], half = (P.w >> 1) - margin;
+    if (P.round) {
+      var r = P.w >> 1, bottom = y + (f.ascent + 3) * P.dateS;
+      var dy = Math.max(Math.abs(y - (P.h >> 1)), Math.abs(bottom - (P.h >> 1)));
+      half = dy < r ? Math.floor(Math.sqrt(r * r - dy * dy)) - margin : 0;
+    }
+    drawCentered(f, P.w >> 1, y, P.dateS, fit(f, SAMPLE_TRACK[i], (2 * half / P.dateS) | 0));
+    y += (f.ascent + 2) * P.dateS;
+  }
+}
+
 function render() {
   var d = new Date();
+  var track = scene === 'music';
   fillScreenRect(0, 0, P.w, P.h, PAPER);
   var deskPxW = P.deskW * P.s, deskPxH = DESK_H * P.s;
   var timeStr = clockStr(d);
@@ -597,14 +660,17 @@ function render() {
     deskY = (P.h - deskPxH) >> 1;
     var timeH = FONTS.FONT_BIG_NUMBERS.ascent * P.timeS;
     drawCentered(FONTS.FONT_BIG_NUMBERS, P.w >> 1, deskY - timeH - 10, P.timeS, timeStr);
-    drawDateRow(d, 36, P.w - 36, deskY + deskPxH + 10, false);
+    if (track) drawTrack(deskY + deskPxH + 10, 6);
+    else drawDateRow(d, 36, P.w - 36, deskY + deskPxH + 10, false);
   } else {
     deskY = P.color ? 4 : 2;
     var below = deskY + deskPxH, th = FONTS.FONT_BIG_NUMBERS.ascent * P.timeS;
-    var dh = FONTS.FONT_PRIMARY.ascent * P.dateS, gap = ((P.h - below - th - dh) / 3) | 0;
+    var dh = track ? trackRowsH() : FONTS.FONT_PRIMARY.ascent * P.dateS;
+    var gap = ((P.h - below - th - dh) / 3) | 0;
     var margin = Math.max(6, (P.w - deskPxW) >> 1);
     drawCentered(FONTS.FONT_BIG_NUMBERS, P.w >> 1, below + gap, P.timeS, timeStr);
-    drawDateRow(d, margin, P.w - margin, below + gap * 2 + th, true);
+    if (track) drawTrack(below + gap * 2 + th, margin);
+    else drawDateRow(d, margin, P.w - margin, below + gap * 2 + th, true);
   }
   canvasSet((P.w - deskPxW) >> 1, deskY, P.s, P.deskW, DESK_H);
   drawDesktop(d);
@@ -627,7 +693,16 @@ function blit() {
 }
 
 // ------------------------------------------------------------------ page
-var KEYS = ['mask', 'pin', 'paper', 'awake', 'bubbles', 'bedtime', 'wake', 'music', 'temp'];
+var KEYS = ['mask', 'pin', 'paper', 'awake', 'bubbles', 'sleep', 'bed', 'wake', 'weekend', 'bedWe',
+            'wakeWe', 'music', 'temp'];
+var TIME_KEYS = ['bed', 'wake', 'bedWe', 'wakeWe'];
+var scene = 'day';  // what the preview shows: day, music (the DJ with a song) or night (asleep)
+
+function hhmm(minutes) { return pad2(Math.floor(minutes / 60) % 24) + ':' + pad2(minutes % 60); }
+function toMinutes(value) {
+  var m = /^(\d+):(\d+)/.exec(value || '');
+  return m ? (Number(m[1]) * 60 + Number(m[2])) % 1440 : null;
+}
 function copyOf(from) {
   var out = {};
   KEYS.forEach(function(k) { out[k] = from[k]; });
@@ -689,7 +764,7 @@ function buildGrid() {
       }
     }
     cx.putImageData(im, 0, 0);
-    c.onclick = function() { show(i, false); window.scrollTo(0, 0); };
+    c.onclick = function() { setScene('day'); show(i, false); window.scrollTo(0, 0); };
     card.appendChild(c);
     var label = document.createElement('label');
     if (i === BAD_BATTERY) {
@@ -703,7 +778,7 @@ function buildGrid() {
       };
       label.appendChild(cb);
       var t = document.createElement('div');
-      var role = {Sleep: 'bedtime', Dj: 'music', 'Wake up': 'waking up'}[a.name];
+      var role = {Sleep: 'bedtime', Dj: 'music', 'Wake up': 'waking up'}[a.name];  // see "Sleep" below
       t.innerHTML = a.name + '<small>' + (role ? 'also at ' + role : 'weight ' + a.weight) + '</small>';
       label.appendChild(t);
     }
@@ -740,9 +815,11 @@ function syncForm() {
   document.getElementById('mode-pin').checked = state.pin >= 0;
   document.getElementById('awake').value = String(state.awake);
   document.getElementById('bubbles').checked = state.bubbles;
-  document.getElementById('bedtime').value = String(state.bedtime);
-  document.getElementById('wake').value = String(state.wake);
-  document.getElementById('wake-row').style.display = state.bedtime < 0 ? 'none' : '';
+  document.getElementById('sleep').value = String(state.sleep);
+  TIME_KEYS.forEach(function(k) { document.getElementById(k).value = hhmm(state[k]); });
+  document.getElementById('weekend').checked = state.weekend;
+  document.getElementById('schedule').style.display = state.sleep === 0 || state.sleep === 3 ? 'none' : '';
+  document.getElementById('weekend-rows').style.display = state.weekend ? '' : 'none';
   document.getElementById('music').checked = state.music;
   document.getElementById('temp').checked = state.temp;
   syncChecks();
@@ -760,15 +837,40 @@ if (!PLATFORMS[PLATFORM].color) {
   document.getElementById('swatches').style.display = 'none';
 }
 
-document.getElementById('prev').onclick = function() { show(animIndex - 1, false); };
-document.getElementById('next').onclick = function() { show(animIndex + 1, false); };
+function setScene(name) {
+  scene = name;
+  Array.prototype.forEach.call(document.querySelectorAll('#scenes button'), function(o) {
+    o.className = o.getAttribute('data-s') === name ? 'on' : '';
+  });
+}
+document.getElementById('prev').onclick = function() { setScene('day'); show(animIndex - 1, false); };
+document.getElementById('next').onclick = function() { setScene('day'); show(animIndex + 1, false); };
 document.getElementById('flick').onclick = function() { activate(); };
 document.getElementById('mode-rotate').onchange = function() { state.pin = -1; };
 document.getElementById('mode-pin').onchange = function() { state.pin = animIndex; };
 document.getElementById('awake').onchange = function(e) { state.awake = Number(e.target.value); };
 document.getElementById('bubbles').onchange = function(e) { state.bubbles = e.target.checked; render(); };
-document.getElementById('bedtime').onchange = function(e) { state.bedtime = Number(e.target.value); syncForm(); };
-document.getElementById('wake').onchange = function(e) { state.wake = Number(e.target.value); };
+document.getElementById('sleep').onchange = function(e) { state.sleep = Number(e.target.value); syncForm(); };
+document.getElementById('weekend').onchange = function(e) { state.weekend = e.target.checked; syncForm(); };
+TIME_KEYS.forEach(function(k) {
+  document.getElementById(k).onchange = function(e) {
+    var m = toMinutes(e.target.value);
+    if (m !== null) state[k] = m;
+  };
+});
+// Preview scenes: the DJ with a sample song, or the dolphin asleep. Picking an animation goes back to day.
+var SCENE_ANIM = {music: 'Dj', night: 'Sleep'};
+Array.prototype.forEach.call(document.querySelectorAll('#scenes button'), function(b) {
+  b.onclick = function() {
+    scene = b.getAttribute('data-s');
+    Array.prototype.forEach.call(document.querySelectorAll('#scenes button'), function(o) {
+      o.className = o === b ? 'on' : '';
+    });
+    var name = SCENE_ANIM[scene];
+    for (var i = 0; name && i < ANIMS.length; i++) if (ANIMS[i].name === name) { show(i, false); return; }
+    render();
+  };
+});
 document.getElementById('music').onchange = function(e) { state.music = e.target.checked; };
 document.getElementById('temp').onchange = function(e) { state.temp = e.target.checked; render(); };
 document.getElementById('all').onclick = function(e) { e.preventDefault(); state.mask = Math.pow(2, BAD_BATTERY) - 1; syncChecks(); };

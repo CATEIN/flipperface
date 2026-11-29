@@ -446,13 +446,28 @@ typedef struct {
   uint8_t awake;  // seconds to animate after opening / a flick; AWAKE_ALWAYS: always
   uint8_t hide_bubbles;  // 1: no speech bubbles (0, the old padding byte, shows them)
   // Added in 1.1; older saved settings are shorter and keep these defaults.
-  uint8_t bedtime;    // hour the dolphin goes to bed, BEDTIME_OFF: never
-  uint8_t wake_hour;  // hour it gets up
+  uint8_t bedtime;    // 1.1's whole-hour bedtime (BEDTIME_OFF: never); only read to fill in 1.2's
+  uint8_t wake_hour;  // 1.1's wake-up hour, likewise
   uint8_t music;      // 1: the DJ dolphin while the phone plays music
   uint8_t show_temp;  // 1: the temperature from the phone's weather plugin
+  // Added in 1.2.
+  uint8_t sleep_mode;     // SLEEP_*: what puts the dolphin to bed
+  uint8_t weekend;        // 1: Friday and Saturday nights use bed_min[1] / wake_min[1]
+  uint16_t bed_min[2];    // bedtime, minutes after midnight: [0] other nights, [1] weekend nights
+  uint16_t wake_min[2];   // wake-up time, likewise ([1]: Saturday and Sunday mornings)
 } Settings;
 #define BEDTIME_OFF 255
-static Settings s_settings = {DEFAULT_MASK, -1, GColorOrangeARGB8, 30, 0, 23, 7, 1, 1};
+enum { SLEEP_OFF, SLEEP_BOTH, SLEEP_SCHEDULE, SLEEP_HEALTH };
+static Settings s_settings = {DEFAULT_MASK, -1, GColorOrangeARGB8, 30, 0, 23, 7, 1, 1,
+                              SLEEP_BOTH, 0, {23 * 60, 23 * 60}, {7 * 60, 7 * 60}};
+
+// 1.1 kept whole hours: carry them over the first time 1.2 starts.
+static void migrate_settings(int bytes_read) {
+  if (bytes_read <= 0 || (size_t)bytes_read > offsetof(Settings, sleep_mode)) return;
+  s_settings.sleep_mode = s_settings.bedtime == BEDTIME_OFF ? SLEEP_OFF : SLEEP_BOTH;
+  if (s_settings.bedtime < 24) s_settings.bed_min[0] = s_settings.bed_min[1] = s_settings.bedtime * 60;
+  if (s_settings.wake_hour < 24) s_settings.wake_min[0] = s_settings.wake_min[1] = s_settings.wake_hour * 60;
+}
 
 // The temperature from the phone ("72"; drawn as 72°), kept so the face has it on launch.
 #define WEATHER_KEY 2
@@ -470,6 +485,7 @@ static struct tm s_now;
 static BatteryChargeState s_batt;
 static bool s_connected;
 static bool s_music_playing;  // from the phone's music source (Android)
+static char s_title[48], s_artist[48];  // what's playing (ASCII, cleaned up by the phone)
 static int s_context = -1;    // animation forced by what's going on (-1: the normal rotation)
 
 static void schedule(void);
@@ -486,7 +502,8 @@ static void timer_cb(void *ctx) {
 
 // Keep the frame timer running while awake, or until an active run finishes.
 static void schedule(void) {
-  bool busy = s_settings.awake == AWAKE_ALWAYS || time(NULL) < s_awake_until || s_active_shift ||
+  bool busy = s_settings.awake == AWAKE_ALWAYS || s_context == ANIM_DJ || time(NULL) < s_awake_until ||
+              s_active_shift ||
               s_current_frame >= s_hdr.passive;
   bool can_move = s_hdr.passive > 1 || s_hdr.active > 0;
   if (busy && can_move && !s_timer) {
@@ -546,16 +563,37 @@ static void wake(void) {
   schedule();
 }
 
-// In bed: between bedtime and the wake-up hour, or whenever Health says the wearer is asleep.
+// The schedule for the night that starts on `wday` (0 Sunday), and for the morning of `wday`:
+// with weekends on, Friday and Saturday nights and Saturday and Sunday mornings have their own.
+static int bed_on(int wday) {
+  return s_settings.bed_min[s_settings.weekend && (wday == 5 || wday == 6)];
+}
+static int wake_on(int wday) {
+  return s_settings.wake_min[s_settings.weekend && (wday == 6 || wday == 0)];
+}
+
+// Inside last night (bedtime yesterday evening, or after midnight today, until this morning's
+// wake-up) or tonight (from this evening's bedtime).
+static bool scheduled_asleep(void) {
+  int m = s_now.tm_hour * 60 + s_now.tm_min, d = s_now.tm_wday;
+  int bed_last = bed_on((d + 6) % 7), wake_today = wake_on(d);
+  if (bed_last > wake_today ? m < wake_today : (m >= bed_last && m < wake_today)) return true;
+  int bed_tonight = bed_on(d);
+  return bed_tonight > wake_on((d + 1) % 7) && m >= bed_tonight;
+}
+
+// In bed, as the sleep setting says: on the schedule, whenever Health says the wearer is asleep,
+// or either.
 static bool asleep(void) {
-  if (s_settings.bedtime == BEDTIME_OFF) return false;
+  int mode = s_settings.sleep_mode;
+  if (mode == SLEEP_OFF) return false;
 #if defined(PBL_HEALTH)
-  if (health_service_peek_current_activities() & (HealthActivitySleep | HealthActivityRestfulSleep)) {
+  if (mode != SLEEP_SCHEDULE &&
+      (health_service_peek_current_activities() & (HealthActivitySleep | HealthActivityRestfulSleep))) {
     return true;
   }
 #endif
-  int h = s_now.tm_hour, b = s_settings.bedtime, e = s_settings.wake_hour;
-  return b <= e ? (h >= b && h < e) : (h >= b || h < e);
+  return mode != SLEEP_HEALTH && scheduled_asleep();
 }
 
 // What the dolphin should be doing regardless of the rotation, most important first.
@@ -776,6 +814,58 @@ static void draw_date_row(int left, int right, int y, bool spread) {
   }
 }
 
+static bool showing_track(void) {
+  return s_context == ANIM_DJ && (s_title[0] || s_artist[0]);
+}
+
+// s, shortened with "..." until it is at most max_w Flipper pixels (elements_string_fit_width()).
+static void fit(const FFont *f, const char *s, int max_w, char *out, size_t n) {
+  snprintf(out, n, "%s", s);
+  if (str_width(f, out) <= max_w) return;
+  char cut[52];
+  for (size_t len = strlen(out); len > 0; len--) {
+    snprintf(cut, sizeof(cut), "%.*s", (int)len - 1, s);
+    size_t k = strlen(cut);
+    while (k && cut[k - 1] == ' ') cut[--k] = 0;
+    strncat(cut, "...", sizeof(cut) - strlen(cut) - 1);
+    if (str_width(f, cut) <= max_w || len == 1) {
+      snprintf(out, n, "%s", cut);
+      return;
+    }
+  }
+}
+
+#if defined(PBL_ROUND)
+static int isqrt(int v) {
+  int r = 0;
+  while ((r + 1) * (r + 1) <= v) r++;
+  return r;
+}
+#endif
+
+// The title (bold) over the artist, each centred and shortened to fit its line.
+#define TRACK_ROWS_H ((FONT_PRIMARY.ascent + 2 + FONT_SECONDARY.ascent + 2) * DATE_S)
+static void draw_track(int y, int w, int h, int margin) {
+  const FFont *fonts[2] = {&FONT_PRIMARY, &FONT_SECONDARY};
+  const char *texts[2] = {s_title, s_artist};
+  char line[52];
+  for (int i = 0; i < 2; i++) {
+    const FFont *f = fonts[i];
+    int top = y;
+    int half = w / 2 - margin;
+#if defined(PBL_ROUND)
+    int bottom = y + (f->ascent + 3) * DATE_S;  // the line's lowest pixels, descenders included
+    int r = w / 2, dy = abs(top - h / 2) > abs(bottom - h / 2) ? abs(top - h / 2) : abs(bottom - h / 2);
+    half = dy < r ? isqrt(r * r - dy * dy) - margin : 0;
+#endif
+    if (texts[i][0]) {
+      fit(f, texts[i], 2 * half / DATE_S, line, sizeof(line));
+      draw_centered(f, w / 2, top, DATE_S, line);
+    }
+    y += (f->ascent + 2) * DATE_S;
+  }
+}
+
 static void update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
@@ -807,17 +897,23 @@ static void update_proc(Layer *layer, GContext *ctx) {
   int desk_y = (h - desk_px_h) / 2;
   int time_h = FONT_BIG_NUMBERS.ascent * TIME_S;
   draw_centered(&FONT_BIG_NUMBERS, w / 2, desk_y - time_h - 10, TIME_S, time_str);
-  // the circle is narrow down here: keep the pair together in the middle
-  draw_date_row(36, w - 36, desk_y + desk_px_h + 10, false);
+  if (showing_track()) {
+    draw_track(desk_y + desk_px_h + 10, w, h, 6);
+  } else {
+    // the circle is narrow down here: keep the pair together in the middle
+    draw_date_row(36, w - 36, desk_y + desk_px_h + 10, false);
+  }
 #else
   int desk_y = PBL_IF_COLOR_ELSE(4, 2);
   int below = desk_y + desk_px_h;
   int time_h = FONT_BIG_NUMBERS.ascent * TIME_S;
-  int date_h = FONT_PRIMARY.ascent * DATE_S;
-  int gap = (h - below - time_h - date_h) / 3;
+  bool track = showing_track();
+  int row_h = track ? TRACK_ROWS_H : FONT_PRIMARY.ascent * DATE_S;
+  int gap = (h - below - time_h - row_h) / 3;
   int margin = (w - desk_px_w) / 2 > 6 ? (w - desk_px_w) / 2 : 6;
   draw_centered(&FONT_BIG_NUMBERS, w / 2, below + gap, TIME_S, time_str);
-  draw_date_row(margin, w - margin, below + gap * 2 + time_h, true);
+  if (track) draw_track(below + gap * 2 + time_h, w, h, margin);
+  else draw_date_row(margin, w - margin, below + gap * 2 + time_h, true);
 #endif
 
   canvas_set((w - desk_px_w) / 2, desk_y, DESK_S, DESK_W, DESK_H);
@@ -877,11 +973,22 @@ static bool live_data(DictionaryIterator *it) {
     persist_write_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
     any = true;
   }
+  bool new_track = false;
+  const uint32_t keys[2] = {MESSAGE_KEY_MUSIC_TITLE, MESSAGE_KEY_MUSIC_ARTIST};
+  char *fields[2] = {s_title, s_artist};
+  for (int i = 0; i < 2; i++) {
+    if ((t = dict_find(it, keys[i]))) {
+      new_track |= strncmp(fields[i], t->value->cstring, sizeof(s_title) - 1) != 0;
+      snprintf(fields[i], sizeof(s_title), "%s", t->value->cstring);
+      any = true;
+    }
+  }
   if ((t = dict_find(it, MESSAGE_KEY_MUSIC_PLAYING))) {
     s_music_playing = t->value->int32 != 0;
     update_context();
     any = true;
   }
+  if (new_track && s_context == ANIM_DJ) activate();  // a new song: the DJ's big move
   if (any) layer_mark_dirty(s_layer);
   return any;
 }
@@ -891,7 +998,8 @@ static void inbox_handler(DictionaryIterator *it, void *ctx) {
   // Settings arrive whole from the settings page, but any one of them makes this a settings message.
   const uint32_t SETTING_KEYS[] = {  // MESSAGE_KEY_* are variables, so not static
       MESSAGE_KEY_ANIM_MASK, MESSAGE_KEY_ANIM_PIN, MESSAGE_KEY_PAPER, MESSAGE_KEY_AWAKE, MESSAGE_KEY_BUBBLES,
-      MESSAGE_KEY_BEDTIME, MESSAGE_KEY_WAKE_HOUR, MESSAGE_KEY_MUSIC, MESSAGE_KEY_SHOW_TEMP};
+      MESSAGE_KEY_SLEEP_MODE, MESSAGE_KEY_WEEKEND, MESSAGE_KEY_BED_MIN, MESSAGE_KEY_WAKE_MIN,
+      MESSAGE_KEY_BED_MIN_WEEKEND, MESSAGE_KEY_WAKE_MIN_WEEKEND, MESSAGE_KEY_MUSIC, MESSAGE_KEY_SHOW_TEMP};
   bool settings = false;
   for (size_t i = 0; i < ARRAY_LENGTH(SETTING_KEYS) && !settings; i++) {
     settings = dict_find(it, SETTING_KEYS[i]) != NULL;
@@ -906,11 +1014,18 @@ static void inbox_handler(DictionaryIterator *it, void *ctx) {
   if ((t = dict_find(it, MESSAGE_KEY_PAPER))) s_settings.paper = (uint8_t)t->value->int32;
   if ((t = dict_find(it, MESSAGE_KEY_AWAKE))) s_settings.awake = (uint8_t)t->value->int32;
   if ((t = dict_find(it, MESSAGE_KEY_BUBBLES))) s_settings.hide_bubbles = t->value->int32 ? 0 : 1;
-  if ((t = dict_find(it, MESSAGE_KEY_BEDTIME))) {
-    int b = t->value->int32;
-    s_settings.bedtime = b >= 0 && b < 24 ? b : BEDTIME_OFF;
+  if ((t = dict_find(it, MESSAGE_KEY_SLEEP_MODE))) {
+    int mode = t->value->int32;
+    s_settings.sleep_mode = mode >= SLEEP_OFF && mode <= SLEEP_HEALTH ? mode : SLEEP_BOTH;
   }
-  if ((t = dict_find(it, MESSAGE_KEY_WAKE_HOUR))) s_settings.wake_hour = (uint8_t)(t->value->int32 % 24);
+  if ((t = dict_find(it, MESSAGE_KEY_WEEKEND))) s_settings.weekend = t->value->int32 ? 1 : 0;
+  const uint32_t times[4] = {MESSAGE_KEY_BED_MIN, MESSAGE_KEY_BED_MIN_WEEKEND, MESSAGE_KEY_WAKE_MIN,
+                             MESSAGE_KEY_WAKE_MIN_WEEKEND};
+  uint16_t *slots[4] = {&s_settings.bed_min[0], &s_settings.bed_min[1], &s_settings.wake_min[0],
+                        &s_settings.wake_min[1]};
+  for (int i = 0; i < 4; i++) {
+    if ((t = dict_find(it, times[i]))) *slots[i] = (uint16_t)(((t->value->int32 % 1440) + 1440) % 1440);
+  }
   if ((t = dict_find(it, MESSAGE_KEY_MUSIC))) s_settings.music = t->value->int32 ? 1 : 0;
   if ((t = dict_find(it, MESSAGE_KEY_SHOW_TEMP))) s_settings.show_temp = t->value->int32 ? 1 : 0;
   persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
@@ -935,7 +1050,9 @@ static void window_unload(Window *window) {
 
 static void init(void) {
   srand(time(NULL));
-  if (persist_exists(SETTINGS_KEY)) persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
+  if (persist_exists(SETTINGS_KEY)) {
+    migrate_settings(persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings)));
+  }
   if (persist_exists(WEATHER_KEY)) persist_read_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
   apply_paper();
   time_t now = time(NULL);
