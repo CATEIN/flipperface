@@ -477,7 +477,9 @@ def main():
 
     pkg_path = os.path.join(proj, 'package.json')
     pkg = json.load(open(pkg_path))
-    pkg['pebble']['resources']['media'] = media
+    # keep resources that aren't animations (the menu icon)
+    others = [m for m in pkg['pebble']['resources']['media'] if not m['name'].startswith('ANIM_')]
+    pkg['pebble']['resources']['media'] = others + media
     open(pkg_path, 'w', newline='\n').write(json.dumps(pkg, indent=2) + '\n')
 
 

@@ -126,6 +126,8 @@ tools/emu_shots.sh       (WSL) build, install on an emulator, 3 screenshots into
 tools/emu_settings.sh    (WSL) send settings to the emulator and screenshot, e.g. ANIM_PIN=11 PAPER=219
 tools/store_shots.sh     (WSL) candidate store screenshots into build/store_raw
 tools/store_art.py       store/icon_large.png, icon_small.png
+tools/menu_icons.py      watchface menu icon options (store/menu_icons); the face uses a hand-made
+                         colour icon (resources/images/menu_icon~color.png) and option 2 on the 2 Duo
 tools/banners.py         banner options in store/banners (store/banner.png is banner_3)
 tools/render_face.py     Python port of main.c's drawing: store GIFs (`gif`), and `check` diffs it
                          against an emulator screenshot (pixel-exact on all three watches)
